@@ -1,6 +1,7 @@
 package com.richcomes.garage.billing.entity;
 
 import com.richcomes.garage.billing.enums.PaymentMethod;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -20,13 +21,25 @@ import java.time.LocalDateTime;
 @Table(name = "payments", schema = "garage")
 public class Payment {
 
+    // =====================================================
+    // PRIMARY KEY
+    // =====================================================
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    // =====================================================
+    // INVOICE RELATIONSHIP
+    // =====================================================
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "invoice_id", nullable = false)
     private Invoice invoice;
+
+    // =====================================================
+    // PAYMENT INFORMATION
+    // =====================================================
 
     @Column(name = "payment_date", nullable = false)
     private LocalDateTime paymentDate;
@@ -35,7 +48,11 @@ public class Payment {
     private BigDecimal amount;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "payment_method", nullable = false, length = 20)
+    @Column(
+            name = "payment_method",
+            nullable = false,
+            length = 20
+    )
     private PaymentMethod paymentMethod;
 
     @Column(name = "reference_no", length = 100)
@@ -43,6 +60,10 @@ public class Payment {
 
     @Column(length = 500)
     private String notes;
+
+    // =====================================================
+    // CONSTRUCTORS
+    // =====================================================
 
     protected Payment() {
         // Required by JPA.
@@ -56,6 +77,7 @@ public class Payment {
             String referenceNo,
             String notes
     ) {
+
         this.invoice = invoice;
         this.paymentDate = paymentDate;
         this.amount = amount;
@@ -63,6 +85,10 @@ public class Payment {
         this.referenceNo = referenceNo;
         this.notes = notes;
     }
+
+    // =====================================================
+    // GETTERS
+    // =====================================================
 
     public Long getId() {
         return id;

@@ -49,7 +49,9 @@ import com.richcomes.garage.vehicle.service.VehicleService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
+import com.richcomes.garage.report.integration.BillingReportAdapter;
+import com.richcomes.garage.notification.enums.NotificationChannel;
+import com.richcomes.garage.notification.enums.NotificationDeliveryStatus;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -91,7 +93,8 @@ class ReportServiceImplTest {
     @Mock private AuditLogService auditLogService;
     @Mock private InvoiceCalculationService invoiceCalculationService;
 
-    @InjectMocks
+    @Mock private BillingReportAdapter billingReportAdapter;
+
     private ReportServiceImpl reportService;
 
     private ReportDateRangeResolver.DateWindow testWindow;
@@ -100,6 +103,29 @@ class ReportServiceImplTest {
 
     @BeforeEach
     void setUp() {
+        reportService = new ReportServiceImpl(
+                dateRangeResolver,
+                appointmentService,
+                serviceJobService,
+                serviceJobItemService,
+                serviceJobPartService,
+                serviceItemService,
+                serviceHistoryService,
+                stockItemService,
+                stockCategoryService,
+                stockMovementService,
+                grnService,
+                supplierService,
+                customerService,
+                vehicleService,
+                employeeService,
+                serviceReminderService,
+                notificationService,
+                auditLogService,
+                invoiceCalculationService,
+                billingReportAdapter,
+                99L
+        );
         startDate = LocalDate.of(2024, 1, 1);
         endDate = LocalDate.of(2024, 1, 31);
         testWindow = new ReportDateRangeResolver.DateWindow(startDate, endDate);
@@ -117,7 +143,7 @@ class ReportServiceImplTest {
         setupOperationalMocks();
 
         OperationalReportResponse response = reportService.getOperationalReport(
-                ReportPeriod.MONTHLY, LocalDate.now(), startDate, endDate);
+                ReportPeriod.MONTHLY, null, null, null);
 
         assertNotNull(response);
         assertNotNull(response.getMetadata());
@@ -132,7 +158,7 @@ class ReportServiceImplTest {
         setupOperationalMocks();
 
         OperationalReportResponse response = reportService.getOperationalReport(
-                null, LocalDate.now(), startDate, endDate);
+                null, null, null, null);
 
         assertEquals(ReportPeriod.MONTHLY, response.getMetadata().getPeriod());
     }
@@ -146,7 +172,7 @@ class ReportServiceImplTest {
         setupStockMocks();
 
         StockReportResponse response = reportService.getStockReport(
-                ReportPeriod.MONTHLY, LocalDate.now(), startDate, endDate);
+                ReportPeriod.MONTHLY, null, null, null);
 
         assertNotNull(response);
         assertNotNull(response.getMetadata());
@@ -162,14 +188,14 @@ class ReportServiceImplTest {
         setupFinancialMocks();
 
         FinancialReportResponse response = reportService.getFinancialReport(
-                ReportPeriod.MONTHLY, LocalDate.now(), startDate, endDate);
+                ReportPeriod.MONTHLY, null, null, null);
 
         assertNotNull(response);
         assertNotNull(response.getMetadata());
         assertEquals(ReportType.FINANCIAL, response.getMetadata().getReportType());
         assertNotNull(response.getBillingIntegrationNote());
-        assertTrue(response.getBillingIntegrationNote().contains("Estimated operating difference"));
-        assertTrue(response.getBillingIntegrationNote().contains("not actual cash flow"));
+        assertTrue(response.getBillingIntegrationNote().contains("recorded payment rows"));
+        assertTrue(response.getBillingIntegrationNote().contains("not net profit or cash flow"));
     }
 
     @Test
@@ -177,11 +203,11 @@ class ReportServiceImplTest {
         setupFinancialMocks();
 
         FinancialReportResponse response = reportService.getFinancialReport(
-                ReportPeriod.MONTHLY, LocalDate.now(), startDate, endDate);
+                ReportPeriod.MONTHLY, null, null, null);
 
         // Net estimate = recorded revenue - confirmed GRN spend
         // With our mocks: 15000 - 10000 = 5000
-        assertNotNull(response.getNetOperatingCashEstimate());
+        assertEquals(0, new BigDecimal("5000.00").compareTo(response.getNetOperatingCashEstimate()));
     }
 
     // =====================================================
@@ -193,7 +219,7 @@ class ReportServiceImplTest {
         setupPerformanceMocks();
 
         PerformanceReportResponse response = reportService.getPerformanceReport(
-                ReportPeriod.MONTHLY, LocalDate.now(), startDate, endDate, null, null);
+                ReportPeriod.MONTHLY, null, null, null, null, null);
 
         assertNotNull(response);
         assertNotNull(response.getMetadata());
@@ -209,7 +235,7 @@ class ReportServiceImplTest {
         setupAllMocks();
 
         ComprehensiveReportResponse response = reportService.getComprehensiveReport(
-                ReportPeriod.MONTHLY, LocalDate.now(), startDate, endDate);
+                ReportPeriod.MONTHLY, null, null, null);
 
         assertNotNull(response);
         assertNotNull(response.getMetadata());
@@ -230,7 +256,7 @@ class ReportServiceImplTest {
         setupAllMocks();
 
         DashboardReportResponse response = reportService.getDashboardReport(
-                ReportPeriod.MONTHLY, LocalDate.now(), startDate, endDate);
+                ReportPeriod.MONTHLY, null, null, null);
 
         assertNotNull(response);
         assertNotNull(response.getMetadata());
@@ -244,6 +270,89 @@ class ReportServiceImplTest {
     // =====================================================
     // HELPER MOCK SETUP METHODS
     // =====================================================
+
+    @Test
+    void financialReport_populatesBillingMetricsAndLeavesUnavailableValuesNull() {
+        setupFinancialMocks();
+        FinancialReportResponse response = reportService.getFinancialReport(
+                ReportPeriod.MONTHLY, null, null, null);
+        assertEquals(new BigDecimal("18000.00"), response.getTotalInvoicedAmount());
+        assertEquals(new BigDecimal("12000.00"), response.getTotalPaymentsReceived());
+        assertEquals(1, response.getPaymentMethodBreakdown().size());
+        assertEquals("CASH", response.getPaymentMethodBreakdown().get(0).getLabel());
+        assertNull(response.getTotalOutstandingAmount());
+        assertNull(response.getCashInflow());
+        assertNull(response.getCashOutflow());
+        assertNull(response.getNetCashFlow());
+        verify(billingReportAdapter).getTotalInvoicedAmount(testWindow);
+        verify(billingReportAdapter).getPaymentsReceived(testWindow);
+        verify(billingReportAdapter).getPaymentMethodBreakdown(testWindow);
+    }
+
+    @Test
+    void operationalReport_countsOnlySubmittedSmsDeliveryOutcomes() {
+        setupOperationalMocks();
+        List<NotificationResponse> records = List.of(
+                notification(NotificationChannel.SMS, NotificationStatus.SENT, NotificationDeliveryStatus.DELIVERED),
+                notification(NotificationChannel.SMS, NotificationStatus.SENT, NotificationDeliveryStatus.UNDELIVERED),
+                notification(NotificationChannel.SMS, NotificationStatus.SENT, NotificationDeliveryStatus.FAILED),
+                notification(NotificationChannel.SMS, NotificationStatus.SENT, null),
+                notification(NotificationChannel.SMS, NotificationStatus.SENT, NotificationDeliveryStatus.QUEUED),
+                notification(NotificationChannel.EMAIL, NotificationStatus.SENT, NotificationDeliveryStatus.UNKNOWN),
+                notification(NotificationChannel.SMS, NotificationStatus.FAILED, NotificationDeliveryStatus.UNKNOWN),
+                notification(NotificationChannel.SMS, NotificationStatus.PENDING, NotificationDeliveryStatus.UNKNOWN));
+        when(notificationService.getAllNotifications(any(), any(), anyInt(), anyInt()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(records));
+        OperationalReportResponse response = reportService.getOperationalReport(
+                ReportPeriod.MONTHLY, null, null, null);
+        assertEquals(8L, response.getNotificationsInPeriod());
+        assertEquals(6L, response.getSentNotificationsInPeriod());
+        assertEquals(1L, response.getFailedNotificationsInPeriod());
+        assertEquals(1L, response.getPendingNotificationsInPeriod());
+        assertEquals(Long.valueOf(1), response.getDeliveredNotificationsInPeriod());
+        assertEquals(Long.valueOf(1), response.getUndeliveredNotificationsInPeriod());
+        assertEquals(Long.valueOf(1), response.getDeliveryFailedNotificationsInPeriod());
+        assertEquals(Long.valueOf(1), response.getUnknownDeliveryNotificationsInPeriod());
+        assertEquals(5L, response.getNotificationDeliveryStatusDistribution().stream()
+                .mapToLong(ChartSeriesDTO.ChartSegment::getCount).sum());
+    }
+
+    private NotificationResponse notification(NotificationChannel channel,
+            NotificationStatus status, NotificationDeliveryStatus deliveryStatus) {
+        NotificationResponse response = new NotificationResponse();
+        response.setChannel(channel);
+        response.setStatus(status);
+        response.setDeliveryStatus(deliveryStatus);
+        response.setCreatedAt(startDate.atTime(12, 0));
+        return response;
+    }
+
+    @Test
+    void performanceReport_classifiesConfiguredSystemActorOnly() {
+        setupPerformanceMocks();
+        AuditLogResponse system = new AuditLogResponse();
+        system.setActorUserId(99L);
+        system.setAction("CREATE");
+        system.setEntityType("SERVICE_REMINDER");
+        system.setTimestamp(startDate.atTime(10, 0));
+        AuditLogResponse other = new AuditLogResponse();
+        other.setActorUserId(12L);
+        other.setAction("UPDATE");
+        other.setEntityType("SERVICE_HISTORY");
+        other.setTimestamp(startDate.atTime(11, 0));
+        when(auditLogService.getAuditLogsByDateRange(any(), any()))
+                .thenReturn(List.of(system, other));
+        PerformanceReportResponse response = reportService.getPerformanceReport(
+                ReportPeriod.MONTHLY, null, null, null, null, null);
+        assertEquals(1L, response.getSystemActorsTracked());
+        assertEquals(2L, response.getTotalAuditEventsInPeriod());
+        assertEquals("SYSTEM", response.getUserAuditActivities().stream()
+                .filter(a -> Long.valueOf(99L).equals(a.getActorUserId()))
+                .findFirst().orElseThrow().getActorType());
+        assertEquals("UNKNOWN", response.getUserAuditActivities().stream()
+                .filter(a -> Long.valueOf(12L).equals(a.getActorUserId()))
+                .findFirst().orElseThrow().getActorType());
+    }
 
     private void setupOperationalMocks() {
         // Appointments
@@ -261,14 +370,14 @@ class ReportServiceImplTest {
         CustomerResponse cust = new CustomerResponse();
         cust.setId(1L);
         cust.setStatus(CustomerStatus.ACTIVE);
-        cust.setCreatedAt(LocalDateTime.now());
+        cust.setCreatedAt(startDate.atTime(12, 0));
         when(customerService.getAllCustomers()).thenReturn(List.of(cust));
 
         // Vehicles
         VehicleResponse veh = new VehicleResponse();
         veh.setId(1L);
         veh.setStatus(VehicleStatus.ACTIVE);
-        veh.setCreatedAt(LocalDateTime.now());
+        veh.setCreatedAt(startDate.atTime(12, 0));
         when(vehicleService.getAllVehicles()).thenReturn(List.of(veh));
 
         // Service History
@@ -277,8 +386,7 @@ class ReportServiceImplTest {
         hist.setServiceDate(startDate);
         hist.setTotalCost(new BigDecimal("15000.00"));
         when(serviceHistoryService.getServiceHistoryByDateRange(any(), any(), anyInt(), anyInt()))
-                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(hist)))
-                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of()));
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(hist)));
 
         // Reminders
         ServiceReminderResponse rem = new ServiceReminderResponse();
@@ -291,10 +399,11 @@ class ReportServiceImplTest {
         NotificationResponse notif = new NotificationResponse();
         notif.setId(1L);
         notif.setStatus(NotificationStatus.SENT);
-        notif.setCreatedAt(LocalDateTime.now());
+        notif.setChannel(NotificationChannel.SMS);
+        notif.setDeliveryStatus(NotificationDeliveryStatus.DELIVERED);
+        notif.setCreatedAt(startDate.atTime(12, 0));
         when(notificationService.getAllNotifications(any(), any(), anyInt(), anyInt()))
-                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(notif)))
-                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of()));
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(notif)));
 
         // Service Items
         ServiceItemDTO item = new ServiceItemDTO();
@@ -308,6 +417,7 @@ class ReportServiceImplTest {
         jobItem.setServiceItemId(1L);
         jobItem.setLabourHours(1.0d);
         jobItem.setLabourRate(new BigDecimal("5000"));
+        jobItem.setTotalAmount(new BigDecimal("5000"));
         when(serviceJobItemService.getItemsByJobId(anyLong())).thenReturn(List.of(jobItem));
     }
 
@@ -338,7 +448,7 @@ class ReportServiceImplTest {
         mov.setId(1L);
         mov.setTransactionType(StockTransactionType.STOCK_IN);
         mov.setQuantity(BigDecimal.valueOf(50));
-        mov.setCreatedAt(LocalDateTime.now());
+        mov.setCreatedAt(startDate.atTime(12, 0));
         when(stockMovementService.getAllTransactions()).thenReturn(List.of(mov));
 
         // GRNs
@@ -348,7 +458,7 @@ class ReportServiceImplTest {
         grn.setSupplierId(1L);
         grn.setSupplierName("Supplier A");
         grn.setTotalAmount(new BigDecimal("10000"));
-        grn.setReceivedAt(LocalDateTime.now());
+        grn.setReceivedAt(startDate.atTime(12, 0));
         when(grnService.getAllGRNs()).thenReturn(List.of(grn));
 
         // Suppliers
@@ -357,14 +467,17 @@ class ReportServiceImplTest {
     }
 
     private void setupFinancialMocks() {
+        when(billingReportAdapter.getTotalInvoicedAmount(testWindow)).thenReturn(new BigDecimal("18000.00"));
+        when(billingReportAdapter.getPaymentsReceived(testWindow)).thenReturn(new BigDecimal("12000.00"));
+        when(billingReportAdapter.getPaymentMethodBreakdown(testWindow)).thenReturn(List.of(
+                new ChartSeriesDTO.ChartSegment("CASH", 1L, new BigDecimal("12000.00"), new BigDecimal("100.00"))));
         // Service History
         ServiceHistoryResponse hist = new ServiceHistoryResponse();
         hist.setId(1L);
         hist.setServiceDate(startDate);
         hist.setTotalCost(new BigDecimal("15000"));
         when(serviceHistoryService.getServiceHistoryByDateRange(any(), any(), anyInt(), anyInt()))
-                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(hist)))
-                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of()));
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(hist)));
 
         // Jobs
         ServiceJobDTO job = createServiceJobDTO("COMPLETED", startDate.atStartOfDay(), startDate.atTime(17, 0));
@@ -376,6 +489,7 @@ class ReportServiceImplTest {
         jobItem.setServiceItemId(1L);
         jobItem.setLabourHours(1.0d);
         jobItem.setLabourRate(new BigDecimal("5000"));
+        jobItem.setTotalAmount(new BigDecimal("5000"));
         when(serviceJobItemService.getItemsByJobId(anyLong())).thenReturn(List.of(jobItem));
 
         // Job Parts
@@ -390,7 +504,7 @@ class ReportServiceImplTest {
         grn.setId(1L);
         grn.setStatus(GRNStatus.CONFIRMED);
         grn.setTotalAmount(new BigDecimal("10000"));
-        grn.setReceivedAt(LocalDateTime.now());
+        grn.setReceivedAt(startDate.atTime(12, 0));
         when(grnService.getAllGRNs()).thenReturn(List.of(grn));
 
         // Customers for credit pool
@@ -429,10 +543,10 @@ class ReportServiceImplTest {
         ServiceHistoryResponse hist = new ServiceHistoryResponse();
         hist.setId(1L);
         hist.setTechnicianId(1L);
+        hist.setServiceDate(startDate);
         hist.setTotalCost(new BigDecimal("15000"));
         when(serviceHistoryService.getServiceHistoryByDateRange(any(), any(), anyInt(), anyInt()))
-                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(hist)))
-                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of()));
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(hist)));
 
         // Job Items
         ServiceJobItemDTO jobItem = new ServiceJobItemDTO();
@@ -463,7 +577,7 @@ class ReportServiceImplTest {
         audit.setAction("UPDATE");
         audit.setEntityType("SERVICE_HISTORY");
         audit.setEntityId(100L);
-        audit.setTimestamp(LocalDateTime.now());
+        audit.setTimestamp(startDate.atTime(12, 0));
         when(auditLogService.getAuditLogsByDateRange(any(), any())).thenReturn(List.of(audit));
     }
 

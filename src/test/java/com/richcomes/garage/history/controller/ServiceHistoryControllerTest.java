@@ -5,6 +5,7 @@ import com.richcomes.garage.history.dto.ServiceHistoryResponse;
 import com.richcomes.garage.history.dto.ServiceHistoryUpdateRequest;
 import com.richcomes.garage.history.service.ServiceHistoryService;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -12,12 +13,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -70,7 +72,12 @@ class ServiceHistoryControllerTest {
 
         // Set up authenticated user for tests that require it
         SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken("1", "password", List.of()));
+                new UsernamePasswordAuthenticationToken("1", null, List.of()));
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     // =====================================================
@@ -79,14 +86,15 @@ class ServiceHistoryControllerTest {
 
     @Test
     void createServiceHistory_withValidRequest_returnsCreated() {
-        when(serviceHistoryService.recordServiceHistory(any(ServiceHistoryCreateRequest.class)))
+        when(serviceHistoryService.recordServiceHistory(same(validCreateRequest), eq(1L), eq("192.168.1.1")))
                 .thenReturn(sampleResponse);
 
-        ResponseEntity<ServiceHistoryResponse> response = controller.createServiceHistory(validCreateRequest);
+        ResponseEntity<ServiceHistoryResponse> response = controller.createServiceHistory(validCreateRequest, mockRequest);
 
         assertEquals(HttpStatus.CREATED, response.getStatusCode());
         assertNotNull(response.getBody());
         assertEquals(1L, response.getBody().getId());
+        verify(serviceHistoryService).recordServiceHistory(validCreateRequest, 1L, "192.168.1.1");
     }
 
     // =====================================================
@@ -102,6 +110,7 @@ class ServiceHistoryControllerTest {
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals(1, response.getBody().getTotalElements());
+        verify(serviceHistoryService).getAllServiceHistories(0, 10);
     }
 
     @Test
@@ -119,12 +128,14 @@ class ServiceHistoryControllerTest {
     void getAllHistories_withInvalidPage_returnsBadRequest() {
         ResponseEntity<Page<ServiceHistoryResponse>> response = controller.getAllHistories(-1, 10, null, null);
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        verifyNoInteractions(serviceHistoryService);
     }
 
     @Test
     void getAllHistories_withInvalidSize_returnsBadRequest() {
         ResponseEntity<Page<ServiceHistoryResponse>> response = controller.getAllHistories(0, 101, null, null);
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        verifyNoInteractions(serviceHistoryService);
     }
 
     @Test
@@ -132,6 +143,7 @@ class ServiceHistoryControllerTest {
         ResponseEntity<Page<ServiceHistoryResponse>> response = controller.getAllHistories(
                 0, 10, LocalDate.of(2024, 1, 1), null);
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        verifyNoInteractions(serviceHistoryService);
     }
 
     @Test
@@ -139,6 +151,7 @@ class ServiceHistoryControllerTest {
         ResponseEntity<Page<ServiceHistoryResponse>> response = controller.getAllHistories(
                 0, 10, null, LocalDate.of(2024, 12, 31));
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        verifyNoInteractions(serviceHistoryService);
     }
 
     @Test
@@ -146,6 +159,7 @@ class ServiceHistoryControllerTest {
         ResponseEntity<Page<ServiceHistoryResponse>> response = controller.getAllHistories(
                 0, 10, LocalDate.of(2024, 12, 31), LocalDate.of(2024, 1, 1));
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        verifyNoInteractions(serviceHistoryService);
     }
 
     // =====================================================
@@ -222,6 +236,7 @@ class ServiceHistoryControllerTest {
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertNotNull(response.getBody());
+        verify(serviceHistoryService).updateServiceHistory(1L, updateRequest, 1L, "Correction", "192.168.1.1");
     }
 
     // =====================================================
@@ -230,11 +245,11 @@ class ServiceHistoryControllerTest {
 
     @Test
     void deleteHistory_withExistingId_returnsNoContent() {
-        doNothing().when(serviceHistoryService).deleteServiceHistory(1L, 1L, "192.168.1.1");
 
         ResponseEntity<Void> response = controller.deleteHistory(1L, mockRequest);
 
         assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
+        verify(serviceHistoryService).deleteServiceHistory(1L, 1L, "192.168.1.1");
     }
 
     // =====================================================
@@ -246,5 +261,49 @@ class ServiceHistoryControllerTest {
         ResponseEntity<String> response = controller.test();
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("Service History API Working!", response.getBody());
+    }
+
+    @Test
+    void createServiceHistory_withoutAuthentication_rejectsRequest() {
+        SecurityContextHolder.clearContext();
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> controller.createServiceHistory(validCreateRequest, mockRequest));
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatusCode());
+        verifyNoInteractions(serviceHistoryService);
+    }
+
+    @Test
+    void updateHistory_withoutAuthentication_rejectsRequest() {
+        SecurityContextHolder.clearContext();
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> controller.updateHistory(1L, new ServiceHistoryUpdateRequest(), "Correction", mockRequest));
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatusCode());
+        verifyNoInteractions(serviceHistoryService);
+    }
+
+    @Test
+    void deleteHistory_withoutAuthentication_rejectsRequest() {
+        SecurityContextHolder.clearContext();
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> controller.deleteHistory(1L, mockRequest));
+        assertEquals(HttpStatus.UNAUTHORIZED, ex.getStatusCode());
+        verifyNoInteractions(serviceHistoryService);
+    }
+
+    @Test
+    void getHistoryById_missing_propagatesNotFound() {
+        when(serviceHistoryService.getServiceHistoryById(999L))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "History not found"));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> controller.getHistoryById(999L));
+        assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
+        verify(serviceHistoryService).getServiceHistoryById(999L);
+    }
+
+    @Test
+    void getAllHistories_withZeroSize_returnsBadRequest() {
+        assertEquals(HttpStatus.BAD_REQUEST,
+                controller.getAllHistories(0, 0, null, null).getStatusCode());
+        verifyNoInteractions(serviceHistoryService);
     }
 }

@@ -28,6 +28,8 @@ import com.richcomes.garage.inventory.supplier.dto.responce.SupplierResponse;
 import com.richcomes.garage.inventory.supplier.service.SupplierService;
 import com.richcomes.garage.notification.dto.NotificationResponse;
 import com.richcomes.garage.notification.enums.NotificationStatus;
+import com.richcomes.garage.notification.enums.NotificationChannel;
+import com.richcomes.garage.notification.enums.NotificationDeliveryStatus;
 import com.richcomes.garage.notification.service.NotificationService;
 import com.richcomes.garage.reminder.dto.ServiceReminderResponse;
 import com.richcomes.garage.reminder.enums.ServiceReminderStatus;
@@ -55,6 +57,8 @@ import com.richcomes.garage.service.service.ServiceJobService;
 import com.richcomes.garage.vehicle.dto.VehicleResponse;
 import com.richcomes.garage.vehicle.enums.VehicleStatus;
 import com.richcomes.garage.vehicle.service.VehicleService;
+import org.springframework.beans.factory.annotation.Value;
+import com.richcomes.garage.report.integration.BillingReportAdapter;
 import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -74,6 +78,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
@@ -104,6 +109,8 @@ public class ReportServiceImpl implements ReportService {
     private final NotificationService notificationService;
     private final AuditLogService auditLogService;
     private final InvoiceCalculationService invoiceCalculationService;
+    private final BillingReportAdapter billingReportAdapter;
+    private final long systemAuditActorId;
 
     public ReportServiceImpl(
             ReportDateRangeResolver dateRangeResolver,
@@ -124,7 +131,9 @@ public class ReportServiceImpl implements ReportService {
             ServiceReminderService serviceReminderService,
             NotificationService notificationService,
             AuditLogService auditLogService,
-            InvoiceCalculationService invoiceCalculationService
+            InvoiceCalculationService invoiceCalculationService,
+            BillingReportAdapter billingReportAdapter,
+            @Value("${audit.system-actor-id:0}") long systemAuditActorId
     ) {
         this.dateRangeResolver = dateRangeResolver;
         this.appointmentService = appointmentService;
@@ -145,6 +154,8 @@ public class ReportServiceImpl implements ReportService {
         this.notificationService = notificationService;
         this.auditLogService = auditLogService;
         this.invoiceCalculationService = invoiceCalculationService;
+        this.billingReportAdapter = billingReportAdapter;
+        this.systemAuditActorId = systemAuditActorId;
     }
 
     @Override
@@ -510,6 +521,7 @@ public class ReportServiceImpl implements ReportService {
         response.setSentNotificationsInPeriod(sentNotifications);
         response.setFailedNotificationsInPeriod(failedNotifications);
         response.setPendingNotificationsInPeriod(pendingNotifications);
+        populateNotificationDeliveryMetrics(response, notifications);
 
         response.setTopServicesPerformed(buildTopServices(jobs));
         response.setJobStatusDistribution(buildJobStatusSegments(jobs));
@@ -820,13 +832,21 @@ public class ReportServiceImpl implements ReportService {
         response.setActiveEmployeeCount(activeEmployees.size());
         response.setActiveStaffDailyRateTotal(scale2(activeStaffDailyRate));
 
+        response.setTotalInvoicedAmount(billingReportAdapter.getTotalInvoicedAmount(window));
+        response.setTotalPaymentsReceived(billingReportAdapter.getPaymentsReceived(window));
+        response.setPaymentMethodBreakdown(billingReportAdapter.getPaymentMethodBreakdown(window));
+        response.setTotalOutstandingAmount(null);
+        response.setCashInflow(null);
+        response.setCashOutflow(null);
+        response.setNetCashFlow(null);
+
         response.setBillingIntegrationNote(
-                "Estimated operating difference = recorded service revenue "
-                        + "minus confirmed GRN procurement value. "
-                        + "This is not actual cash flow or net profit. "
-                        + "Job billable totals are shown separately and are not "
-                        + "added to recorded service revenue to avoid double counting. "
-                        + "Actual cash reporting requires payment and cash ledger data."
+                "Invoice totals include currently ISSUED and PAID invoices dated in the period. "
+                        + "Payments are recorded payment rows, not reconciled net cash receipts. "
+                        + "Service history values and job billable totals are separate estimates. "
+                        + "Confirmed GRN values are procurement values, not actual cash outflow. "
+                        + "The operating estimate is not net profit or cash flow. "
+                        + "Outstanding balances and cash ledger metrics are unavailable pending reconciliation."
         );
 
         response.setFinancialTrend(trend);
@@ -883,7 +903,7 @@ public class ReportServiceImpl implements ReportService {
             );
 
             item.setTotalJobsAssigned(item.getTotalJobsAssigned() + 1);
-            String status = job.getStatus() != null ? job.getStatus().toUpperCase() : "";
+            String status = job.getStatus() != null ? job.getStatus().toUpperCase(Locale.ROOT) : "";
             switch (status) {
                 case "COMPLETED", "CLOSED" -> item.setCompletedJobs(item.getCompletedJobs() + 1);
                 case "IN_PROGRESS" -> item.setInProgressJobs(item.getInProgressJobs() + 1);
@@ -905,7 +925,6 @@ public class ReportServiceImpl implements ReportService {
             }
         }
 
-        // Accumulate completion durations per technician
         // Accumulate completion durations per technician
         Map<Long, List<Double>> completionHoursByTech = new HashMap<>();
 
@@ -992,7 +1011,6 @@ public class ReportServiceImpl implements ReportService {
                 .toList();
 
         // System user audit log performance
-        // System user audit log performance
         Map<Long, List<AuditLogResponse>> logsByActor =
                 auditLogs.stream()
                         .filter(Objects::nonNull)
@@ -1032,6 +1050,9 @@ public class ReportServiceImpl implements ReportService {
 
             PerformanceReportResponse.UserAuditActivityItem item = new PerformanceReportResponse.UserAuditActivityItem();
             item.setActorUserId(entry.getKey());
+            item.setActorType(systemAuditActorId > 0
+                    && Objects.equals(entry.getKey(), systemAuditActorId)
+                    ? "SYSTEM" : "UNKNOWN");
             item.setTotalActions(actorLogs.size());
             item.setActionsByType(byAction);
             item.setActionsByEntity(byEntity);
@@ -1067,7 +1088,13 @@ public class ReportServiceImpl implements ReportService {
         response.setTotalEmployees(employees.size());
         response.setActiveEmployees(employees.stream().filter(EmployeeResponse::active).count());
         response.setActiveTechniciansTracked(technicianPerformances.size());
-        response.setSystemActorsTracked(userActivities.size());
+        // Counts only the configured system actor, if present in the filtered data.
+        // Zero with an unconfigured ID does not establish absence of automated activity.
+        response.setSystemActorsTracked(systemAuditActorId > 0
+                ? userActivities.stream()
+                    .filter(activity -> Objects.equals(activity.getActorUserId(), systemAuditActorId))
+                    .count()
+                : 0L);
         response.setTotalAuditEventsInPeriod(
                 userActivities.stream().mapToLong(PerformanceReportResponse.UserAuditActivityItem::getTotalActions).sum()
         );
@@ -1096,13 +1123,14 @@ public class ReportServiceImpl implements ReportService {
     }
 
     private List<NotificationResponse> fetchNotificationsInRange(LocalDate start, LocalDate end) {
+        ReportDateRangeResolver.DateWindow window = new ReportDateRangeResolver.DateWindow(start, end);
         List<NotificationResponse> all = new ArrayList<>();
         int page = 0;
         Page<NotificationResponse> result;
         do {
             result = notificationService.getAllNotifications(null, null, page, PAGE_FETCH_SIZE);
             for (NotificationResponse n : result.getContent()) {
-                if (n.getCreatedAt() != null && isInDateRange(n.getCreatedAt().toLocalDate(), new ReportDateRangeResolver.DateWindow(start, end))) {
+                if (n != null && n.getCreatedAt() != null && isInDateRange(n.getCreatedAt().toLocalDate(), window)) {
                     all.add(n);
                 }
             }
@@ -1307,6 +1335,34 @@ public class ReportServiceImpl implements ReportService {
             ));
         }
         return segments;
+    }
+
+    private void populateNotificationDeliveryMetrics(
+            OperationalReportResponse response, List<NotificationResponse> notifications) {
+        // Current provider outcomes for submitted SMS created in the selected period.
+        List<NotificationResponse> submittedSms = notifications.stream()
+                .filter(Objects::nonNull)
+                .filter(n -> n.getChannel() == NotificationChannel.SMS)
+                .filter(n -> n.getStatus() == NotificationStatus.SENT)
+                .toList();
+
+        Map<NotificationDeliveryStatus, Long> counts = new EnumMap<>(NotificationDeliveryStatus.class);
+        for (NotificationResponse notification : submittedSms) {
+            NotificationDeliveryStatus status = notification.getDeliveryStatus();
+            counts.merge(status == null ? NotificationDeliveryStatus.UNKNOWN : status, 1L, Long::sum);
+        }
+        response.setDeliveredNotificationsInPeriod(counts.getOrDefault(NotificationDeliveryStatus.DELIVERED, 0L));
+        response.setUndeliveredNotificationsInPeriod(counts.getOrDefault(NotificationDeliveryStatus.UNDELIVERED, 0L));
+        response.setDeliveryFailedNotificationsInPeriod(counts.getOrDefault(NotificationDeliveryStatus.FAILED, 0L));
+        response.setUnknownDeliveryNotificationsInPeriod(counts.getOrDefault(NotificationDeliveryStatus.UNKNOWN, 0L));
+
+        List<ChartSeriesDTO.ChartSegment> segments = new ArrayList<>();
+        for (NotificationDeliveryStatus status : NotificationDeliveryStatus.values()) {
+            long count = counts.getOrDefault(status, 0L);
+            segments.add(new ChartSeriesDTO.ChartSegment(status.name(), count,
+                    BigDecimal.valueOf(count), percentage(count, submittedSms.size())));
+        }
+        response.setNotificationDeliveryStatusDistribution(segments);
     }
 
     private BigDecimal resolveLabourLineAmount(ServiceJobItemDTO item) {
