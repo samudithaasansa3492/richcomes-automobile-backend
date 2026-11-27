@@ -1,6 +1,8 @@
 
 package com.richcomes.garage.customer.service;
 
+import com.richcomes.garage.auth.security.AccountPrincipal;
+import com.richcomes.garage.auth.service.CustomerContactSecurityService;
 import com.richcomes.garage.customer.dto.CustomerCreateRequest;
 import com.richcomes.garage.customer.dto.CustomerResponse;
 import com.richcomes.garage.customer.dto.CustomerUpdateRequest;
@@ -10,21 +12,29 @@ import com.richcomes.garage.customer.enums.CustomerType;
 import com.richcomes.garage.customer.repository.CustomerRepository;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 @Service
 @Transactional
 public class CustomerService {
 
     private final CustomerRepository customerRepository;
+    private final CustomerContactSecurityService contactSecurity;
 
-    public CustomerService(CustomerRepository customerRepository) {
+    public CustomerService(
+            CustomerRepository customerRepository,
+            CustomerContactSecurityService contactSecurity) {
+
         this.customerRepository = customerRepository;
+        this.contactSecurity = contactSecurity;
     }
 
     public CustomerResponse createCustomer(CustomerCreateRequest request) {
@@ -147,9 +157,24 @@ public class CustomerService {
                 .toList();
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public CustomerResponse updateCustomer(
             Long id,
-            CustomerUpdateRequest request) {
+            CustomerUpdateRequest request,
+            AccountPrincipal actor) {
+
+        // Authorize the authenticated OWNER.
+        if (actor == null
+                || actor.accountId() == null
+                || actor.accountId() <= 0
+                || !actor.roles().contains("OWNER")
+                || actor.roles().contains("ADMIN")
+                || !actor.permissions().contains("customer:manage")) {
+
+            throw new AccessDeniedException(
+                    "Authorized OWNER required for customer update"
+            );
+        }
 
         if (request == null) {
             throw new ResponseStatusException(
@@ -158,7 +183,35 @@ public class CustomerService {
             );
         }
 
-        Customer customer = findCustomerById(id);
+        // Lock the customer before reading or modifying contacts.
+        Customer customer = customerRepository.lockById(id)
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Customer not found"
+                        )
+                );
+
+        // Determine the effective new email.
+        // Null request value means retain the existing email.
+        String effectiveNewEmail = request.getEmail() == null
+                ? customer.getEmail()
+                : normalizeOptional(request.getEmail());
+
+        boolean emailChanged = !Objects.equals(
+                normalizeEmail(customer.getEmail()),
+                normalizeEmail(effectiveNewEmail)
+        );
+
+        // Invalidate previous authentication identity
+        // before modifying the customer's email.
+        if (emailChanged) {
+            contactSecurity.invalidateBeforeEmailChange(
+                    customer,
+                    effectiveNewEmail,
+                    actor
+            );
+        }
 
         if (request.getName() != null) {
 
@@ -184,6 +237,8 @@ public class CustomerService {
             customer.setAddress(request.getAddress().trim());
         }
 
+        // Reset mobile verification and SMS consent
+        // only when the mobile number genuinely changes.
         if (request.getMobile() != null) {
 
             if (request.getMobile().isBlank()) {
@@ -193,19 +248,30 @@ public class CustomerService {
                 );
             }
 
-            customer.setMobile(request.getMobile().trim());
+            String newMobile = request.getMobile().trim();
+
+            if (!Objects.equals(newMobile, customer.getMobile())) {
+
+                customer.setMobile(newMobile);
+                customer.setMobileVerified(false);
+                customer.setSmsConsent(false);
+            }
         }
 
         if (request.getOfficeNumber() != null) {
+
             customer.setOfficeNumber(
                     normalizeOptional(request.getOfficeNumber())
             );
         }
 
-        if (request.getEmail() != null) {
-            customer.setEmail(
-                    normalizeOptional(request.getEmail())
-            );
+        // Reset email verification and consent
+        // only when the normalized email genuinely changes.
+        if (emailChanged) {
+
+            customer.setEmail(effectiveNewEmail);
+            customer.setEmailVerified(false);
+            customer.setEmailConsent(false);
         }
 
         if (request.getCity() != null) {
@@ -221,12 +287,14 @@ public class CustomerService {
         }
 
         if (request.getVatNumber() != null) {
+
             customer.setVatNumber(
                     normalizeOptional(request.getVatNumber())
             );
         }
 
         if (request.getCreditLimit() != null) {
+
             customer.setCreditLimit(request.getCreditLimit());
         }
 
@@ -275,6 +343,16 @@ public class CustomerService {
         }
 
         return value.trim();
+    }
+
+    // Match Member 01's email normalization policy.
+    private String normalizeEmail(String email) {
+
+        if (email == null || email.isBlank()) {
+            return null;
+        }
+
+        return email.strip().toLowerCase(Locale.ROOT);
     }
 
     private CustomerResponse mapToResponse(Customer customer) {

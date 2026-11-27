@@ -1,5 +1,7 @@
+
 package com.richcomes.garage.customer.controller;
 
+import com.richcomes.garage.auth.security.AccountPrincipal;
 import com.richcomes.garage.customer.dto.CustomerCreateRequest;
 import com.richcomes.garage.customer.dto.CustomerResponse;
 import com.richcomes.garage.customer.dto.CustomerUpdateRequest;
@@ -9,6 +11,7 @@ import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -20,6 +23,7 @@ public class CustomerController {
     private final CustomerService customerService;
 
     public CustomerController(CustomerService customerService) {
+
         this.customerService = customerService;
     }
 
@@ -73,10 +77,11 @@ public class CustomerController {
     @PutMapping("/{id}")
     public ResponseEntity<CustomerResponse> updateCustomer(
             @PathVariable Long id,
-            @Valid @RequestBody CustomerUpdateRequest request) {
+            @Valid @RequestBody CustomerUpdateRequest request,
+            @AuthenticationPrincipal AccountPrincipal actor) {
 
         return ResponseEntity.ok(
-                customerService.updateCustomer(id, request)
+                customerService.updateCustomer(id, request, actor)
         );
     }
 

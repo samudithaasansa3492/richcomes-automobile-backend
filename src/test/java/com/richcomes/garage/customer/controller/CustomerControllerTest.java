@@ -131,6 +131,7 @@ class CustomerControllerTest {
     void updateCustomerReturnsUpdatedCustomer() throws Exception {
         when(customerService.updateCustomer(
                 org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any()))
                 .thenReturn(customer(1L, CustomerStatus.ACTIVE));
 

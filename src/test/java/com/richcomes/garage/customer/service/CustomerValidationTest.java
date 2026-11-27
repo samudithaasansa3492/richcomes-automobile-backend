@@ -1,6 +1,8 @@
 
 package com.richcomes.garage.customer.service;
 
+import com.richcomes.garage.auth.security.AccountPrincipal;
+import com.richcomes.garage.auth.service.CustomerContactSecurityService;
 import com.richcomes.garage.customer.dto.CustomerCreateRequest;
 import com.richcomes.garage.customer.dto.CustomerUpdateRequest;
 import com.richcomes.garage.customer.entity.Customer;
@@ -25,6 +27,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -38,6 +41,9 @@ class CustomerValidationTest {
 
     @Mock
     private CustomerRepository customerRepository;
+
+    @Mock
+    private CustomerContactSecurityService contactSecurity;
 
     @InjectMocks
     private CustomerService customerService;
@@ -291,18 +297,36 @@ class CustomerValidationTest {
         request.setName("  Updated Name  ");
         request.setOfficeNumber("");
 
-        when(customerRepository.findById(10L))
+        // Mock authenticated OWNER.
+        AccountPrincipal actor = mock(AccountPrincipal.class);
+
+        when(actor.accountId()).thenReturn(1L);
+        when(actor.roles()).thenReturn(Set.of("OWNER"));
+        when(actor.permissions())
+                .thenReturn(Set.of("customer:manage"));
+
+        // Retrieve the locked customer.
+        when(customerRepository.lockById(10L))
                 .thenReturn(Optional.of(customer));
 
         when(customerRepository.save(customer))
                 .thenReturn(customer);
 
-        var response = customerService.updateCustomer(10L, request);
+        // Updated method signature with authenticated actor.
+        var response = customerService.updateCustomer(
+                10L,
+                request,
+                actor
+        );
 
         assertEquals("Updated Name", response.getName());
         assertNull(response.getOfficeNumber());
 
+        verify(customerRepository).lockById(10L);
         verify(customerRepository).save(customer);
+
+        // No email change, so identity invalidation is not required.
+        verifyNoInteractions(contactSecurity);
     }
 
     private static void assertViolation(
