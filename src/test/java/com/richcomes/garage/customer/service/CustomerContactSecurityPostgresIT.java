@@ -1,4 +1,3 @@
-
 package com.richcomes.garage.customer.service;
 
 import com.richcomes.garage.auth.entity.UserAccount;
@@ -38,6 +37,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -518,6 +522,118 @@ class CustomerContactSecurityPostgresIT {
     }
 
     // -----------------------------------------
+    // Test 11 - CT-01
+    // Concurrent email updates
+    // -----------------------------------------
+
+    @Test
+    void concurrentEmailUpdatesPreserveSecurityState()
+            throws Exception {
+
+        Fixture fixture = createFixture(true);
+
+        String bearer = customerBearer(fixture);
+
+        String secondEmail = "second@example.invalid";
+
+        // Verify the original JWT is valid.
+
+        mvc.perform(get("/api/customer/me")
+                        .header("Authorization", bearer))
+                .andExpect(status().isOk());
+
+        var executor = Executors.newFixedThreadPool(2);
+
+        var start = new CyclicBarrier(2);
+
+        try {
+
+            Future<?> first = executor.submit(() -> {
+
+                start.await(10, TimeUnit.SECONDS);
+
+                customerService.updateCustomer(
+                        fixture.customerId(),
+                        emailRequest(NEW_EMAIL),
+                        fixture.actor()
+                );
+
+                return null;
+            });
+
+            Future<?> second = executor.submit(() -> {
+
+                start.await(10, TimeUnit.SECONDS);
+
+                customerService.updateCustomer(
+                        fixture.customerId(),
+                        emailRequest(secondEmail),
+                        fixture.actor()
+                );
+
+                return null;
+            });
+
+            // Both transactions must complete successfully.
+
+            first.get(20, TimeUnit.SECONDS);
+            second.get(20, TimeUnit.SECONDS);
+
+        } finally {
+
+            executor.shutdownNow();
+
+            assertTrue(
+                    executor.awaitTermination(
+                            10, TimeUnit.SECONDS
+                    ),
+                    "Concurrent test workers did not terminate"
+            );
+        }
+
+        Customer customer = loadCustomer(fixture);
+
+        // Either transaction may commit last.
+
+        assertTrue(
+                NEW_EMAIL.equals(customer.getEmail())
+                        || secondEmail.equals(customer.getEmail())
+        );
+
+        assertFalse(customer.isEmailVerified());
+        assertFalse(customer.isEmailConsent());
+
+        // Mobile security must remain unchanged.
+
+        assertEquals(OLD_MOBILE, customer.getMobile());
+        assertTrue(customer.isMobileVerified());
+        assertTrue(customer.isSmsConsent());
+
+        UserAccount account = loadAccount(fixture);
+
+        assertFalse(account.isEnabled());
+        assertFalse(account.hasCustomerVerifiedIdentity());
+        assertFalse(account.hasCustomerChosenPassword());
+
+        assertNull(account.getRecoveryEmail());
+
+        assertEquals(
+                fixture.version() + 2,
+                account.getCredentialVersion()
+        );
+
+        assertEquals(0, challengeCount(fixture));
+
+        assertEquals(2, auditCount(fixture));
+
+        // The original JWT must no longer work.
+
+        mvc.perform(get("/api/customer/me")
+                        .header("Authorization", bearer))
+                .andExpect(status().isUnauthorized());
+    }
+
+    // -----------------------------------------
     // Synthetic test fixtures
     // -----------------------------------------
 
@@ -642,6 +758,7 @@ class CustomerContactSecurityPostgresIT {
         assertNotNull(fixture);
 
         // Track only the successfully committed OWNER fixture.
+
         createdOwnerIds.add(fixture.actor().accountId());
 
         return fixture;
