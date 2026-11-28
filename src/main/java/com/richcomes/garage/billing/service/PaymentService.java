@@ -1,0 +1,138 @@
+package com.richcomes.garage.billing.service;
+
+import com.richcomes.garage.billing.dto.PaymentCreateRequest;
+import com.richcomes.garage.billing.dto.PaymentResponse;
+import com.richcomes.garage.billing.entity.Invoice;
+import com.richcomes.garage.billing.entity.Payment;
+import com.richcomes.garage.billing.enums.InvoiceStatus;
+import com.richcomes.garage.billing.repository.InvoiceRepository;
+import com.richcomes.garage.billing.repository.PaymentRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Service
+public class PaymentService {
+
+    private final InvoiceRepository invoiceRepository;
+    private final PaymentRepository paymentRepository;
+
+    public PaymentService(
+            InvoiceRepository invoiceRepository,
+            PaymentRepository paymentRepository
+    ) {
+        this.invoiceRepository = invoiceRepository;
+        this.paymentRepository = paymentRepository;
+    }
+
+    @Transactional
+    public PaymentResponse recordPayment(
+            Long invoiceId,
+            PaymentCreateRequest request
+    ) {
+        if (invoiceId == null || invoiceId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invoice ID must be positive"
+            );
+        }
+        if (request == null || request.getAmount() == null
+                || request.getAmount().signum() <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Payment amount must be greater than zero"
+            );
+        }
+        if (request.getPaymentMethod() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Payment method is required"
+            );
+        }
+
+        Invoice invoice = invoiceRepository.findById(invoiceId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Invoice not found"
+                ));
+
+        if (invoice.getStatus() == InvoiceStatus.CANCELLED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Cancelled invoices cannot receive payments"
+            );
+        }
+        if (invoice.getStatus() != InvoiceStatus.ISSUED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only issued invoices can receive payments"
+            );
+        }
+
+        BigDecimal paid = paymentRepository.sumAmountByInvoiceId(invoiceId);
+        if (paid == null) {
+            paid = BigDecimal.ZERO;
+        }
+
+        BigDecimal outstanding = invoice.getTotalAmount().subtract(paid);
+        if (request.getAmount().compareTo(outstanding) > 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Payment exceeds the outstanding invoice balance"
+            );
+        }
+
+        Payment payment = paymentRepository.save(new Payment(
+                invoice,
+                LocalDateTime.now(),
+                request.getAmount(),
+                request.getPaymentMethod(),
+                request.getReferenceNo(),
+                request.getNotes()
+        ));
+
+        if (request.getAmount().compareTo(outstanding) == 0) {
+            invoice.markPaid();
+        }
+
+        return toResponse(payment);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PaymentResponse> getPayments(Long invoiceId) {
+        if (invoiceId == null || invoiceId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invoice ID must be positive"
+            );
+        }
+        if (!invoiceRepository.existsById(invoiceId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Invoice not found"
+            );
+        }
+        return paymentRepository.findByInvoice_IdOrderByPaymentDateAscIdAsc(
+                        invoiceId
+                ).stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    private PaymentResponse toResponse(Payment payment) {
+        PaymentResponse response = new PaymentResponse();
+        response.setId(payment.getId());
+        response.setInvoiceId(payment.getInvoice().getId());
+        response.setPaymentDate(payment.getPaymentDate());
+        response.setAmount(payment.getAmount());
+        response.setPaymentMethod(payment.getPaymentMethod());
+        response.setReferenceNo(payment.getReferenceNo());
+        response.setNotes(payment.getNotes());
+        return response;
+    }
+}

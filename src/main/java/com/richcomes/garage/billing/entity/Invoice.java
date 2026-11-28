@@ -96,6 +96,15 @@ public class Invoice {
         return status;
     }
 
+    public void markPaid() {
+        if (status != InvoiceStatus.ISSUED) {
+            throw new IllegalStateException(
+                    "Only issued invoices can be marked as paid"
+            );
+        }
+        status = InvoiceStatus.PAID;
+    }
+
     public BigDecimal getSubtotal() {
         return subtotal;
     }
