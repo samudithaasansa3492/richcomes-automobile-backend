@@ -286,13 +286,13 @@ class AppointmentCancellationHttpSecurityTest {
     @Test
     void prematureNotCompletedTransitionReturnsConflict() throws Exception {
         authenticate("owner-manage", "OWNER", Set.of("appointment:manage"), null);
-        when(appointmentService.markNotCompleted(APPOINTMENT_ID, "Customer did not arrive", null))
+        when(appointmentService.markNotCompleted(APPOINTMENT_ID, "Customer did not arrive", null, 50L))
                 .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT,
                         "Appointment cannot be marked not completed before its scheduled time"));
 
         markNotCompleted("owner-manage", "Customer did not arrive").andExpect(status().isConflict());
 
-        verify(appointmentService).markNotCompleted(APPOINTMENT_ID, "Customer did not arrive", null);
+        verify(appointmentService).markNotCompleted(APPOINTMENT_ID, "Customer did not arrive", null, 50L);
     }
 
     @Test

@@ -9,6 +9,7 @@ import com.richcomes.garage.appointment.dto.AppointmentResponse;
 import com.richcomes.garage.appointment.entity.Appointment;
 import com.richcomes.garage.appointment.enums.AppointmentStatus;
 import com.richcomes.garage.appointment.repository.AppointmentRepository;
+import com.richcomes.garage.audit.service.AuditLogService;
 import com.richcomes.garage.auth.security.AccountPrincipal;
 import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.customer.enums.CustomerStatus;
@@ -47,17 +48,20 @@ public class AppointmentService {
     private final AppointmentRepository appointmentRepository;
     private final CustomerService customerService;
     private final VehicleService vehicleService;
+    private final AuditLogService auditLogService;
     private final Clock clock;
 
     public AppointmentService(
             AppointmentRepository appointmentRepository,
             CustomerService customerService,
             VehicleService vehicleService,
+            AuditLogService auditLogService,
             Clock clock) {
 
         this.appointmentRepository = appointmentRepository;
         this.customerService = customerService;
         this.vehicleService = vehicleService;
+        this.auditLogService = auditLogService;
         this.clock = clock;
     }
 
@@ -682,11 +686,17 @@ public class AppointmentService {
     public AppointmentResponse markNotCompleted(
             Long id,
             String reason,
-            String staffNotes) {
+            String staffNotes,
+            Long actorAccountId) {
+
+        if (actorAccountId == null || actorAccountId <= 0) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated account is required");
+        }
 
         Appointment appointment = findAppointmentByIdForUpdate(id);
 
         requireStatus(appointment, AppointmentStatus.APPROVED);
+        AppointmentStatus previousStatus = appointment.getStatus();
 
         String normalizedReason = reason == null ? null : reason.trim();
         if (normalizedReason == null || normalizedReason.isBlank()) {
@@ -725,7 +735,19 @@ public class AppointmentService {
         appointment.setStaffNotes(normalizeOptional(staffNotes));
         appointment.setStatus(AppointmentStatus.NOT_COMPLETED);
 
-        return mapToResponse(appointmentRepository.save(appointment));
+        Appointment saved = appointmentRepository.save(appointment);
+        auditLogService.logEvent(
+                actorAccountId,
+                "MARK_NOT_COMPLETED",
+                "APPOINTMENT",
+                id,
+                "status=" + previousStatus.name(),
+                "status=" + saved.getStatus().name(),
+                "Appointment marked not completed",
+                null
+        );
+
+        return mapToResponse(saved);
     }
 
     private Appointment findAppointmentById(Long id) {

@@ -3,6 +3,7 @@ package com.richcomes.garage.appointment.service;
 import com.richcomes.garage.appointment.entity.Appointment;
 import com.richcomes.garage.appointment.enums.AppointmentStatus;
 import com.richcomes.garage.appointment.repository.AppointmentRepository;
+import com.richcomes.garage.audit.service.AuditLogService;
 import com.richcomes.garage.customer.service.CustomerService;
 import com.richcomes.garage.vehicle.service.VehicleService;
 import org.junit.jupiter.api.Test;
@@ -27,12 +28,14 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class AppointmentNotCompletedScheduleTest {
     private static final long APPOINTMENT_ID = 105L;
+    private static final long ACTOR_ID = 50L;
     private static final LocalDate CONFIRMED_DATE = LocalDate.of(2026, 12, 1);
     private static final LocalTime APPOINTMENT_TIME = LocalTime.of(10, 30);
     private static final Instant SCHEDULED_INSTANT = Instant.parse("2026-12-01T05:00:00Z");
@@ -44,6 +47,16 @@ class AppointmentNotCompletedScheduleTest {
     @Mock private AppointmentRepository appointments;
     @Mock private CustomerService customers;
     @Mock private VehicleService vehicles;
+    @Mock private AuditLogService auditLogs;
+
+    @Test
+    void rejectsMissingAuditActorBeforeLockingAppointment() {
+        var error = assertThrows(ResponseStatusException.class,
+                () -> serviceAt(SCHEDULED_INSTANT).markNotCompleted(APPOINTMENT_ID, REASON, NOTES, null));
+
+        assertEquals(HttpStatus.UNAUTHORIZED, error.getStatusCode());
+        verifyNoInteractions(appointments, auditLogs);
+    }
 
     @Test
     void rejectsOneSecondBeforeScheduleWithoutChangingAppointment() {
@@ -130,7 +143,7 @@ class AppointmentNotCompletedScheduleTest {
     }
 
     private AppointmentService serviceAt(Instant instant) {
-        return new AppointmentService(appointments, customers, vehicles, Clock.fixed(instant, ZoneOffset.UTC));
+        return new AppointmentService(appointments, customers, vehicles, auditLogs, Clock.fixed(instant, ZoneOffset.UTC));
     }
 
     private void assertMarkedNotCompleted(Appointment appointment, Instant now) {
@@ -141,7 +154,7 @@ class AppointmentNotCompletedScheduleTest {
         when(appointments.findByIdForUpdate(APPOINTMENT_ID)).thenReturn(Optional.of(appointment));
         when(appointments.save(appointment)).thenReturn(appointment);
 
-        var response = serviceAt(now).markNotCompleted(APPOINTMENT_ID, input, NOTES);
+        var response = serviceAt(now).markNotCompleted(APPOINTMENT_ID, input, NOTES, ACTOR_ID);
 
         assertAll(
                 () -> assertEquals(AppointmentStatus.NOT_COMPLETED, response.getStatus()),
@@ -156,7 +169,7 @@ class AppointmentNotCompletedScheduleTest {
         when(appointments.findByIdForUpdate(APPOINTMENT_ID)).thenReturn(Optional.of(appointment));
 
         var error = assertThrows(ResponseStatusException.class,
-                () -> serviceAt(now).markNotCompleted(APPOINTMENT_ID, reason, NOTES));
+                () -> serviceAt(now).markNotCompleted(APPOINTMENT_ID, reason, NOTES, ACTOR_ID));
 
         assertAll(
                 () -> assertEquals(expectedStatus, error.getStatusCode()),
@@ -165,5 +178,6 @@ class AppointmentNotCompletedScheduleTest {
                 () -> assertEquals(ORIGINAL_NOTES, appointment.getStaffNotes()));
         verify(appointments).findByIdForUpdate(APPOINTMENT_ID);
         verifyNoMoreInteractions(appointments);
+        verifyNoInteractions(auditLogs);
     }
 }

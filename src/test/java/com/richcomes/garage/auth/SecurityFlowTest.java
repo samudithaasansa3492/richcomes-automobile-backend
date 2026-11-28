@@ -818,13 +818,13 @@ class SecurityFlowTest {
     private void assertCanMarkAppointmentNotCompleted(String bearer) throws Exception {
         var appointment = new AppointmentResponse();
         appointment.setStatus(AppointmentStatus.NOT_COMPLETED);
-        when(appointmentService.markNotCompleted(105L, NOT_COMPLETED_REASON, null)).thenReturn(appointment);
+        when(appointmentService.markNotCompleted(105L, NOT_COMPLETED_REASON, null, 42L)).thenReturn(appointment);
 
         mvc.perform(markAppointmentNotCompletedRequest().header("Authorization", bearer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("NOT_COMPLETED"));
 
-        verify(appointmentService).markNotCompleted(105L, NOT_COMPLETED_REASON, null);
+        verify(appointmentService).markNotCompleted(105L, NOT_COMPLETED_REASON, null, 42L);
     }
 
     private MockHttpServletRequestBuilder markAppointmentNotCompletedRequest() {
