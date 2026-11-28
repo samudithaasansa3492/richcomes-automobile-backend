@@ -21,6 +21,9 @@ public class ServiceJob {
     @Column(name = "customer_id")
     private Long customerId;
 
+    @Column(name = "appointment_id")
+    private Long appointmentId;
+
 
     @Column(name = "assigned_employee_id")
     private Long assignedEmployeeId;
@@ -66,6 +69,9 @@ public class ServiceJob {
     public Long getCustomerId() { return customerId; }
     public void setCustomerId(Long customerId) { this.customerId = customerId; }
 
+
+    public Long getAppointmentId() { return appointmentId; }
+    public void setAppointmentId(Long appointmentId) { this.appointmentId = appointmentId; }
 
     public Long getAssignedEmployeeId() { return assignedEmployeeId; }
     public void setAssignedEmployeeId(Long assignedEmployeeId) { this.assignedEmployeeId = assignedEmployeeId; }

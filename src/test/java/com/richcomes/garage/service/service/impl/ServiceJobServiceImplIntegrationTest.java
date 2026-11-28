@@ -1,5 +1,9 @@
 package com.richcomes.garage.service.service.impl;
 
+import com.richcomes.garage.appointment.entity.Appointment;
+import com.richcomes.garage.appointment.enums.AppointmentStatus;
+import com.richcomes.garage.appointment.repository.AppointmentRepository;
+import com.richcomes.garage.appointment.service.AppointmentService;
 import com.richcomes.garage.history.integration.JobCompletionHistoryAdapter;
 import com.richcomes.garage.history.integration.JobCompletionHistoryAdapter.JobCompletionRequest;
 import com.richcomes.garage.history.service.ServiceHistoryService;
@@ -17,7 +21,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -42,6 +48,12 @@ class ServiceJobServiceImplIntegrationTest {
 
     @Mock
     private VehicleRepository vehicleRepository;
+
+    @Mock
+    private AppointmentRepository appointmentRepository;
+
+    @Mock
+    private AppointmentService appointmentService;
 
     @InjectMocks
     private ServiceJobServiceImpl serviceJobService;
@@ -71,9 +83,55 @@ class ServiceJobServiceImplIntegrationTest {
     }
 
     @Test
+    void createJob_linksApprovedAppointment() {
+        ServiceJobDTO request = new ServiceJobDTO();
+        request.setAppointmentId(20L);
+        Appointment appointment = new Appointment();
+        appointment.setStatus(AppointmentStatus.APPROVED);
+        when(appointmentRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(appointment));
+        when(repository.save(any(ServiceJob.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        ServiceJobDTO result = serviceJobService.createJob(request);
+
+        assertEquals(20L, result.getAppointmentId());
+        assertEquals("PENDING", result.getStatus());
+    }
+
+    @Test
+    void createJob_rejectsAnAppointmentWithAnExistingJobCard() {
+        ServiceJobDTO request = new ServiceJobDTO();
+        request.setAppointmentId(20L);
+        when(appointmentRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(new Appointment()));
+        when(repository.existsByAppointmentId(20L)).thenReturn(true);
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class,
+                () -> serviceJobService.createJob(request));
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        verify(repository, never()).save(any(ServiceJob.class));
+    }
+
+    @Test
+    void updateJobStatus_completesLinkedAppointmentWithExistingNotes() {
+        completedJob.setAppointmentId(20L);
+        completedJob.setStatus(ServiceJob.JobStatus.IN_PROGRESS);
+        Appointment appointment = new Appointment();
+        appointment.setStatus(AppointmentStatus.APPROVED);
+        appointment.setStaffNotes("Keep these notes");
+        when(repository.findByIdForUpdate(100L)).thenReturn(Optional.of(completedJob));
+        when(appointmentRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(appointment));
+        when(repository.save(any(ServiceJob.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        ServiceJobDTO result = serviceJobService.updateJobStatus(100L, ServiceJob.JobStatus.COMPLETED);
+
+        assertEquals("COMPLETED", result.getStatus());
+        verify(appointmentService).completeAppointment(20L, "Keep these notes");
+    }
+
+    @Test
     void updateJobStatus_toCompleted_createsServiceHistory() {
         // Given
-        when(repository.findById(100L)).thenReturn(Optional.of(completedJob));
+        when(repository.findByIdForUpdate(100L)).thenReturn(Optional.of(completedJob));
         when(repository.save(any(ServiceJob.class))).thenAnswer(inv -> inv.getArgument(0));
         when(vehicleService.getVehicleEntityById(10L)).thenReturn(testVehicle);
         when(historyAdapter.createHistoryFromJobCompletion(any(JobCompletionRequest.class)))
@@ -103,7 +161,7 @@ class ServiceJobServiceImplIntegrationTest {
     @Test
     void updateJobStatus_toClosed_createsServiceHistory() {
         // Given
-        when(repository.findById(100L)).thenReturn(Optional.of(completedJob));
+        when(repository.findByIdForUpdate(100L)).thenReturn(Optional.of(completedJob));
         when(repository.save(any(ServiceJob.class))).thenAnswer(inv -> inv.getArgument(0));
         when(vehicleService.getVehicleEntityById(10L)).thenReturn(testVehicle);
         when(historyAdapter.createHistoryFromJobCompletion(any(JobCompletionRequest.class)))
@@ -120,7 +178,7 @@ class ServiceJobServiceImplIntegrationTest {
     @Test
     void updateJobStatus_toInProgress_doesNotCreateHistory() {
         // Given
-        when(repository.findById(100L)).thenReturn(Optional.of(completedJob));
+        when(repository.findByIdForUpdate(100L)).thenReturn(Optional.of(completedJob));
         when(repository.save(any(ServiceJob.class))).thenAnswer(inv -> inv.getArgument(0));
 
         // When
@@ -134,7 +192,7 @@ class ServiceJobServiceImplIntegrationTest {
     @Test
     void updateJobStatus_toCancelled_doesNotCreateHistory() {
         // Given
-        when(repository.findById(100L)).thenReturn(Optional.of(completedJob));
+        when(repository.findByIdForUpdate(100L)).thenReturn(Optional.of(completedJob));
         when(repository.save(any(ServiceJob.class))).thenAnswer(inv -> inv.getArgument(0));
 
         // When
@@ -148,7 +206,7 @@ class ServiceJobServiceImplIntegrationTest {
     @Test
     void updateJobStatus_withHistoryAdapterFailure_logsErrorAndContinues() {
         // Given
-        when(repository.findById(100L)).thenReturn(Optional.of(completedJob));
+        when(repository.findByIdForUpdate(100L)).thenReturn(Optional.of(completedJob));
         when(repository.save(any(ServiceJob.class))).thenAnswer(inv -> inv.getArgument(0));
         when(vehicleService.getVehicleEntityById(10L)).thenReturn(testVehicle);
         when(historyAdapter.createHistoryFromJobCompletion(any(JobCompletionRequest.class)))
@@ -168,7 +226,7 @@ class ServiceJobServiceImplIntegrationTest {
         ReflectionTestUtils.setField(vehicleNoMileage, "id", 10L);
         ReflectionTestUtils.setField(vehicleNoMileage, "currentMileage", null);
 
-        when(repository.findById(100L)).thenReturn(Optional.of(completedJob));
+        when(repository.findByIdForUpdate(100L)).thenReturn(Optional.of(completedJob));
         when(repository.save(any(ServiceJob.class))).thenAnswer(inv -> inv.getArgument(0));
         when(vehicleService.getVehicleEntityById(10L)).thenReturn(vehicleNoMileage);
         when(historyAdapter.createHistoryFromJobCompletion(any(JobCompletionRequest.class)))

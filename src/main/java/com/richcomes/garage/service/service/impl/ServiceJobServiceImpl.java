@@ -1,5 +1,9 @@
 package com.richcomes.garage.service.service.impl;
 
+import com.richcomes.garage.appointment.entity.Appointment;
+import com.richcomes.garage.appointment.enums.AppointmentStatus;
+import com.richcomes.garage.appointment.repository.AppointmentRepository;
+import com.richcomes.garage.appointment.service.AppointmentService;
 import com.richcomes.garage.history.integration.JobCompletionHistoryAdapter;
 import com.richcomes.garage.history.integration.JobCompletionHistoryAdapter.JobCompletionRequest;
 import com.richcomes.garage.service.dto.ServiceJobDTO;
@@ -10,8 +14,10 @@ import com.richcomes.garage.vehicle.service.VehicleService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -27,14 +33,20 @@ public class ServiceJobServiceImpl implements ServiceJobService {
     private final ServiceJobRepository repository;
     private final VehicleService vehicleService;
     private final JobCompletionHistoryAdapter historyAdapter;
+    private final AppointmentRepository appointmentRepository;
+    private final AppointmentService appointmentService;
 
     @Autowired
     public ServiceJobServiceImpl(ServiceJobRepository repository,
                                  VehicleService vehicleService,
-                                 JobCompletionHistoryAdapter historyAdapter) {
+                                 JobCompletionHistoryAdapter historyAdapter,
+                                 AppointmentRepository appointmentRepository,
+                                 AppointmentService appointmentService) {
         this.repository = repository;
         this.vehicleService = vehicleService;
         this.historyAdapter = historyAdapter;
+        this.appointmentRepository = appointmentRepository;
+        this.appointmentService = appointmentService;
     }
 
     private ServiceJobDTO convertToDTO(ServiceJob entity) {
@@ -43,6 +55,7 @@ public class ServiceJobServiceImpl implements ServiceJobService {
         dto.setJobNo(entity.getJobNo());
         dto.setVehicleId(entity.getVehicleId());
         dto.setCustomerId(entity.getCustomerId());
+        dto.setAppointmentId(entity.getAppointmentId());
         dto.setAssignedEmployeeId(entity.getAssignedEmployeeId());
         if (entity.getStatus() != null) {
             dto.setStatus(entity.getStatus().name());
@@ -57,7 +70,6 @@ public class ServiceJobServiceImpl implements ServiceJobService {
 
     private ServiceJob convertToEntity(ServiceJobDTO dto) {
         ServiceJob entity = new ServiceJob();
-        entity.setId(dto.getId());
         entity.setJobNo(dto.getJobNo());
         entity.setVehicleId(dto.getVehicleId());
         entity.setCustomerId(dto.getCustomerId());
@@ -74,8 +86,12 @@ public class ServiceJobServiceImpl implements ServiceJobService {
     }
 
     @Override
+    @Transactional
     public ServiceJobDTO createJob(ServiceJobDTO jobDTO) {
         ServiceJob job = convertToEntity(jobDTO);
+        if (jobDTO.getAppointmentId() != null) {
+            linkApprovedAppointment(job, jobDTO.getAppointmentId());
+        }
 
         // Auto-generate Job Number (JOB-0001)
         ServiceJob lastJob = repository.findTopByOrderByIdDesc();
@@ -92,6 +108,38 @@ public class ServiceJobServiceImpl implements ServiceJobService {
 
         ServiceJob savedEntity = repository.save(job);
         return convertToDTO(savedEntity);
+    }
+
+    private void linkApprovedAppointment(ServiceJob job, Long appointmentId) {
+        if (appointmentId <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Valid appointment ID is required");
+        }
+        Appointment appointment = lockAppointment(appointmentId);
+        if (repository.existsByAppointmentId(appointmentId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Appointment already has a Job Card");
+        }
+        if (appointment.getStatus() != AppointmentStatus.APPROVED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only approved appointments can be linked");
+        }
+        if (appointment.getCustomer() != null) {
+            job.setCustomerId(matchAppointmentId(job.getCustomerId(), appointment.getCustomer().getId(), "customerId"));
+        }
+        if (appointment.getVehicle() != null) {
+            job.setVehicleId(matchAppointmentId(job.getVehicleId(), appointment.getVehicle().getId(), "vehicleId"));
+        }
+        job.setAppointmentId(appointmentId);
+    }
+
+    private Long matchAppointmentId(Long requestedId, Long appointmentValue, String field) {
+        if (requestedId != null && !requestedId.equals(appointmentValue)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " must match the appointment");
+        }
+        return appointmentValue;
+    }
+
+    private Appointment lockAppointment(Long id) {
+        return appointmentRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Appointment not found"));
     }
 
     @Override
@@ -116,8 +164,9 @@ public class ServiceJobServiceImpl implements ServiceJobService {
     }
 
     @Override
+    @Transactional
     public ServiceJobDTO updateJob(Long id, ServiceJobDTO updatedDTO) {
-        ServiceJob existing = repository.findById(id)
+        ServiceJob existing = repository.findByIdForUpdate(id)
                 .orElseThrow(() -> new RuntimeException("Job not found with id: " + id));
 
         if (updatedDTO.getComplaintDescription() != null) existing.setComplaintDescription(updatedDTO.getComplaintDescription());
@@ -132,8 +181,18 @@ public class ServiceJobServiceImpl implements ServiceJobService {
     @Override
     @Transactional
     public ServiceJobDTO updateJobStatus(Long id, ServiceJob.JobStatus status) {
-        ServiceJob existing = repository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Job not found with id: " + id));
+        ServiceJob existing = repository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Job Card not found"));
+
+        if (status == ServiceJob.JobStatus.COMPLETED && existing.getAppointmentId() != null) {
+            Long appointmentId = existing.getAppointmentId();
+            Appointment appointment = lockAppointment(appointmentId);
+            if (appointment.getStatus() != AppointmentStatus.DONE) {
+                appointmentService.completeAppointment(appointmentId, appointment.getStaffNotes());
+            } else if (existing.getStatus() == ServiceJob.JobStatus.COMPLETED) {
+                return convertToDTO(existing);
+            }
+        }
 
         existing.setStatus(status);
         if (status == ServiceJob.JobStatus.COMPLETED) {
@@ -197,7 +256,13 @@ public class ServiceJobServiceImpl implements ServiceJobService {
     }
 
     @Override
+    @Transactional
     public void deleteJob(Long id) {
-        repository.deleteById(id);
+        repository.findByIdForUpdate(id).ifPresent(job -> {
+            if (job.getAppointmentId() != null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "An appointment-linked Job Card cannot be deleted");
+            }
+            repository.delete(job);
+        });
     }
 }

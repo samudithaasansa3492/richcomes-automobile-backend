@@ -7,6 +7,8 @@ public class ServiceJobDTO {
     private String jobNo;
     private Long vehicleId;
     private Long customerId;
+
+    private Long appointmentId;
     private Long assignedEmployeeId;
     private String status;
     private LocalDateTime jobDate;
@@ -26,6 +28,9 @@ public class ServiceJobDTO {
     public void setVehicleId(Long vehicleId) { this.vehicleId = vehicleId; }
     public Long getCustomerId() { return customerId; }
     public void setCustomerId(Long customerId) { this.customerId = customerId; }
+    public Long getAppointmentId() { return appointmentId; }
+    public void setAppointmentId(Long appointmentId) { this.appointmentId = appointmentId; }
+
     public Long getAssignedEmployeeId() { return assignedEmployeeId; }
     public void setAssignedEmployeeId(Long assignedEmployeeId) { this.assignedEmployeeId = assignedEmployeeId; }
     public String getStatus() { return status; }
