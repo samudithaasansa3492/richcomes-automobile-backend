@@ -20,6 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import java.util.List;
+
 class PaymentServiceTest {
 
     @Test
@@ -109,5 +111,115 @@ class PaymentServiceTest {
 
         assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
         verify(payments, never()).save(any(Payment.class));
+    }
+
+    @Test
+    void returnsPaymentsForInvoice() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        PaymentService service = new PaymentService(invoices, payments);
+
+        when(invoices.existsById(10L)).thenReturn(true);
+
+        Payment payment = mock(Payment.class);
+        when(payment.getId()).thenReturn(1L);
+        when(payment.getInvoice()).thenReturn(mock(Invoice.class));
+        when(payment.getAmount()).thenReturn(new BigDecimal("25.00"));
+        when(payment.getPaymentMethod()).thenReturn(PaymentMethod.CASH);
+
+        when(payments.findByInvoice_IdOrderByPaymentDateAscIdAsc(10L))
+                .thenReturn(List.of(payment));
+
+        List<PaymentResponse> result = service.getPayments(10L);
+
+        assertEquals(1, result.size());
+        assertEquals(1L, result.get(0).getId());
+        assertEquals(new BigDecimal("25.00"), result.get(0).getAmount());
+    }
+
+    @Test
+    void rejectsPaymentForUnknownInvoice() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        PaymentService service = new PaymentService(invoices, payments);
+
+        when(invoices.findById(10L)).thenReturn(Optional.empty());
+
+        PaymentCreateRequest request = new PaymentCreateRequest();
+        request.setAmount(new BigDecimal("25.00"));
+        request.setPaymentMethod(PaymentMethod.CASH);
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.recordPayment(10L, request)
+        );
+
+        assertEquals(HttpStatus.NOT_FOUND, exception.getStatusCode());
+        verify(payments, never()).save(any(Payment.class));
+    }
+
+    @Test
+    void rejectsPaymentForCancelledInvoice() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        PaymentService service = new PaymentService(invoices, payments);
+
+        Invoice invoice = mock(Invoice.class);
+        when(invoice.getStatus()).thenReturn(InvoiceStatus.CANCELLED);
+        when(invoices.findById(10L)).thenReturn(Optional.of(invoice));
+
+        PaymentCreateRequest request = new PaymentCreateRequest();
+        request.setAmount(new BigDecimal("25.00"));
+        request.setPaymentMethod(PaymentMethod.CASH);
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.recordPayment(10L, request)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        verify(payments, never()).save(any(Payment.class));
+    }
+
+    @Test
+    void rejectsPaymentForDraftInvoice() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        PaymentService service = new PaymentService(invoices, payments);
+
+        Invoice invoice = mock(Invoice.class);
+        when(invoice.getStatus()).thenReturn(InvoiceStatus.DRAFT);
+        when(invoices.findById(10L)).thenReturn(Optional.of(invoice));
+
+        PaymentCreateRequest request = new PaymentCreateRequest();
+        request.setAmount(new BigDecimal("25.00"));
+        request.setPaymentMethod(PaymentMethod.CASH);
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.recordPayment(10L, request)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        verify(payments, never()).save(any(Payment.class));
+    }
+
+    @Test
+    void rejectsZeroPayment() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        PaymentService service = new PaymentService(invoices, payments);
+
+        PaymentCreateRequest request = new PaymentCreateRequest();
+        request.setAmount(BigDecimal.ZERO);
+        request.setPaymentMethod(PaymentMethod.CASH);
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.recordPayment(10L, request)
+        );
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        verifyNoInteractions(invoices, payments);
     }
 }
