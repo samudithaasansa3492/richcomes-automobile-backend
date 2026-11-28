@@ -16,6 +16,8 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import com.richcomes.garage.billing.dto.PaymentSummaryResponse;
+
 @Service
 public class PaymentService {
 
@@ -133,6 +135,43 @@ public class PaymentService {
         response.setPaymentMethod(payment.getPaymentMethod());
         response.setReferenceNo(payment.getReferenceNo());
         response.setNotes(payment.getNotes());
+        return response;
+    }
+
+    @Transactional(readOnly = true)
+    public PaymentSummaryResponse getPaymentSummary(Long invoiceId) {
+        if (invoiceId == null || invoiceId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invoice ID must be positive"
+            );
+        }
+
+        Invoice invoice = invoiceRepository.findById(invoiceId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Invoice not found"
+                ));
+
+        BigDecimal paidAmount =
+                paymentRepository.sumAmountByInvoiceId(invoiceId);
+
+        if (paidAmount == null) {
+            paidAmount = BigDecimal.ZERO;
+        }
+
+        BigDecimal outstandingBalance =
+                invoice.getTotalAmount().subtract(paidAmount);
+
+        PaymentSummaryResponse response =
+                new PaymentSummaryResponse();
+
+        response.setInvoiceId(invoice.getId());
+        response.setInvoiceTotal(invoice.getTotalAmount());
+        response.setPaidAmount(paidAmount);
+        response.setOutstandingBalance(outstandingBalance);
+        response.setInvoiceStatus(invoice.getStatus());
+
         return response;
     }
 }

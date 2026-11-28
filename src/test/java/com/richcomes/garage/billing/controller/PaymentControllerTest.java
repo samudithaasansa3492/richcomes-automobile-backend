@@ -13,6 +13,10 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.*;
 
+import com.richcomes.garage.billing.dto.PaymentSummaryResponse;
+import com.richcomes.garage.billing.enums.InvoiceStatus;
+import java.math.BigDecimal;
+
 class PaymentControllerTest {
 
     @Test
@@ -63,5 +67,33 @@ class PaymentControllerTest {
         assertEquals(1L, result.getBody().get(0).getId());
 
         verify(paymentService).getPayments(10L);
+    }
+
+    @Test
+    void returnsPaymentSummary() {
+        PaymentService paymentService = mock(PaymentService.class);
+        PaymentController controller =
+                new PaymentController(paymentService);
+
+        PaymentSummaryResponse summary = new PaymentSummaryResponse();
+        summary.setInvoiceId(10L);
+        summary.setInvoiceTotal(new BigDecimal("100.00"));
+        summary.setPaidAmount(new BigDecimal("40.00"));
+        summary.setOutstandingBalance(new BigDecimal("60.00"));
+        summary.setInvoiceStatus(InvoiceStatus.ISSUED);
+
+        when(paymentService.getPaymentSummary(10L))
+                .thenReturn(summary);
+
+        ResponseEntity<PaymentSummaryResponse> result =
+                controller.getPaymentSummary(10L);
+
+        assertEquals(200, result.getStatusCode().value());
+        assertEquals(
+                new BigDecimal("60.00"),
+                result.getBody().getOutstandingBalance()
+        );
+
+        verify(paymentService).getPaymentSummary(10L);
     }
 }

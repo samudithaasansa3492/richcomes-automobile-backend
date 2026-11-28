@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+import com.richcomes.garage.billing.dto.PaymentSummaryResponse;
+
 @RestController
 @RequestMapping("/api/v1/billing/invoices")
 public class PaymentController {
@@ -40,6 +42,15 @@ public class PaymentController {
     ) {
         return ResponseEntity.ok(
                 paymentService.getPayments(invoiceId)
+        );
+    }
+
+    @GetMapping("/{invoiceId}/payments/summary")
+    public ResponseEntity<PaymentSummaryResponse> getPaymentSummary(
+            @PathVariable Long invoiceId
+    ) {
+        return ResponseEntity.ok(
+                paymentService.getPaymentSummary(invoiceId)
         );
     }
 }

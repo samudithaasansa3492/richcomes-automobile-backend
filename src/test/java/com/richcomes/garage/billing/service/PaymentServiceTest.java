@@ -22,6 +22,8 @@ import static org.mockito.Mockito.*;
 
 import java.util.List;
 
+import com.richcomes.garage.billing.dto.PaymentSummaryResponse;
+
 class PaymentServiceTest {
 
     @Test
@@ -221,5 +223,39 @@ class PaymentServiceTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
         verifyNoInteractions(invoices, payments);
+    }
+
+    @Test
+    void returnsPartialPaymentSummary() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        PaymentService service = new PaymentService(invoices, payments);
+
+        Invoice invoice = mock(Invoice.class);
+        when(invoice.getId()).thenReturn(10L);
+        when(invoice.getTotalAmount()).thenReturn(new BigDecimal("100.00"));
+        when(invoice.getStatus()).thenReturn(InvoiceStatus.ISSUED);
+
+        when(invoices.findById(10L)).thenReturn(Optional.of(invoice));
+        when(payments.sumAmountByInvoiceId(10L))
+                .thenReturn(new BigDecimal("40.00"));
+
+        PaymentSummaryResponse response =
+                service.getPaymentSummary(10L);
+
+        assertEquals(10L, response.getInvoiceId());
+        assertEquals(
+                new BigDecimal("100.00"),
+                response.getInvoiceTotal()
+        );
+        assertEquals(
+                new BigDecimal("40.00"),
+                response.getPaidAmount()
+        );
+        assertEquals(
+                new BigDecimal("60.00"),
+                response.getOutstandingBalance()
+        );
+        assertEquals(InvoiceStatus.ISSUED, response.getInvoiceStatus());
     }
 }
