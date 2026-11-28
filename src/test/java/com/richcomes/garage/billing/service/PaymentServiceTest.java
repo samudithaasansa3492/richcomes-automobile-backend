@@ -258,4 +258,35 @@ class PaymentServiceTest {
         );
         assertEquals(InvoiceStatus.ISSUED, response.getInvoiceStatus());
     }
+
+    @Test
+    void rejectsDuplicatePaymentReference() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        PaymentService service = new PaymentService(invoices, payments);
+
+        Invoice invoice = mock(Invoice.class);
+        when(invoice.getId()).thenReturn(10L);
+        when(invoice.getStatus()).thenReturn(InvoiceStatus.ISSUED);
+        when(invoice.getTotalAmount()).thenReturn(new BigDecimal("100.00"));
+
+        when(invoices.findById(10L)).thenReturn(Optional.of(invoice));
+        when(payments.existsByInvoice_IdAndReferenceNo(
+                10L,
+                "PAY-001"
+        )).thenReturn(true);
+
+        PaymentCreateRequest request = new PaymentCreateRequest();
+        request.setAmount(new BigDecimal("25.00"));
+        request.setPaymentMethod(PaymentMethod.CASH);
+        request.setReferenceNo("PAY-001");
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.recordPayment(10L, request)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        verify(payments, never()).save(any(Payment.class));
+    }
 }

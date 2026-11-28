@@ -76,6 +76,18 @@ public class PaymentService {
             );
         }
 
+        if (request.getReferenceNo() != null
+                && !request.getReferenceNo().isBlank()
+                && paymentRepository.existsByInvoice_IdAndReferenceNo(
+                invoiceId,
+                request.getReferenceNo()
+        )) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "A payment with this reference already exists"
+            );
+        }
+
         BigDecimal paid = paymentRepository.sumAmountByInvoiceId(invoiceId);
         if (paid == null) {
             paid = BigDecimal.ZERO;

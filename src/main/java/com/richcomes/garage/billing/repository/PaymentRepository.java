@@ -20,4 +20,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     BigDecimal sumAmountByInvoiceId(
             @Param("invoiceId") Long invoiceId
     );
+
+    boolean existsByInvoice_IdAndReferenceNo(
+            Long invoiceId,
+            String referenceNo
+    );
 }
