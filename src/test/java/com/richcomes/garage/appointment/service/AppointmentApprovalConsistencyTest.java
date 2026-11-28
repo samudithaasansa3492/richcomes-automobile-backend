@@ -13,6 +13,8 @@ import com.richcomes.garage.vehicle.service.VehicleService;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -223,6 +225,37 @@ class AppointmentApprovalConsistencyTest {
         assertNull(response.getVehicleId());
 
         verify(appointmentRepository).save(appointment);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = AppointmentStatus.class, names = {"REJECTED", "CANCELLED", "DONE", "NOT_COMPLETED"})
+    void shouldRejectReopeningTerminalAppointment(AppointmentStatus status) {
+        Appointment appointment = registeredAppointment(CustomerStatus.ACTIVE, VehicleStatus.ACTIVE, true);
+        LocalDate confirmedDate = LocalDate.of(2026, 1, 10);
+        LocalTime appointmentTime = LocalTime.of(9, 0);
+        var contactedAt = confirmedDate.minusDays(1).atTime(8, 0);
+        String staffNotes = "Existing staff notes";
+        appointment.setStatus(status);
+        appointment.setConfirmedDate(confirmedDate);
+        appointment.setAppointmentTime(appointmentTime);
+        appointment.setContactedAt(contactedAt);
+        appointment.setStaffNotes(staffNotes);
+
+        when(appointmentRepository.findByIdForUpdate(APPOINTMENT_ID)).thenReturn(Optional.of(appointment));
+
+        var exception = assertThrows(ResponseStatusException.class,
+                () -> appointmentService.approveAppointment(
+                        APPOINTMENT_ID, futureDate(), LocalTime.of(10, 0), "Reopen appointment"));
+
+        assertAll(
+                () -> assertEquals(HttpStatus.CONFLICT, exception.getStatusCode()),
+                () -> assertEquals(status, appointment.getStatus()),
+                () -> assertEquals(confirmedDate, appointment.getConfirmedDate()),
+                () -> assertEquals(appointmentTime, appointment.getAppointmentTime()),
+                () -> assertEquals(contactedAt, appointment.getContactedAt()),
+                () -> assertEquals(staffNotes, appointment.getStaffNotes()));
+        verify(appointmentRepository).findByIdForUpdate(APPOINTMENT_ID);
+        verifyNoMoreInteractions(appointmentRepository);
     }
 
     private Appointment registeredAppointment(

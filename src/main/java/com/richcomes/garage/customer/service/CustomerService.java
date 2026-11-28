@@ -303,9 +303,10 @@ public class CustomerService {
         return mapToResponse(updatedCustomer);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public CustomerResponse suspendCustomer(Long id) {
 
-        Customer customer = findCustomerById(id);
+        Customer customer = lockCustomerById(id);
 
         customer.setStatus(CustomerStatus.SUSPENDED);
 
@@ -314,15 +315,26 @@ public class CustomerService {
         return mapToResponse(updatedCustomer);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public CustomerResponse activateCustomer(Long id) {
 
-        Customer customer = findCustomerById(id);
+        Customer customer = lockCustomerById(id);
 
         customer.setStatus(CustomerStatus.ACTIVE);
 
         Customer updatedCustomer = customerRepository.save(customer);
 
         return mapToResponse(updatedCustomer);
+    }
+
+    private Customer lockCustomerById(Long id) {
+        return customerRepository.lockById(id)
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Customer not found"
+                        )
+                );
     }
 
     private Customer findCustomerById(Long id) {

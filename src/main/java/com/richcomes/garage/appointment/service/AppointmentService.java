@@ -3,6 +3,7 @@ package com.richcomes.garage.appointment.service;
 
 import com.richcomes.garage.appointment.dto.AppointmentCreateRequest;
 import com.richcomes.garage.appointment.dto.CustomerAppointmentCreateRequest;
+import com.richcomes.garage.appointment.dto.CustomerAppointmentResponse;
 import com.richcomes.garage.appointment.dto.GuestAppointmentCreateRequest;
 import com.richcomes.garage.appointment.dto.AppointmentResponse;
 import com.richcomes.garage.appointment.entity.Appointment;
@@ -21,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -45,15 +47,18 @@ public class AppointmentService {
     private final AppointmentRepository appointmentRepository;
     private final CustomerService customerService;
     private final VehicleService vehicleService;
+    private final Clock clock;
 
     public AppointmentService(
             AppointmentRepository appointmentRepository,
             CustomerService customerService,
-            VehicleService vehicleService) {
+            VehicleService vehicleService,
+            Clock clock) {
 
         this.appointmentRepository = appointmentRepository;
         this.customerService = customerService;
         this.vehicleService = vehicleService;
+        this.clock = clock;
     }
 
     public AppointmentResponse createAppointment(
@@ -424,6 +429,21 @@ public class AppointmentService {
     }
 
     @Transactional(readOnly = true)
+    public List<CustomerAppointmentResponse> listCustomerAppointments(AccountPrincipal principal) {
+        if (principal == null || principal.customerId() == null || principal.customerId() <= 0
+                || !principal.roles().equals(Set.of("CUSTOMER"))
+                || !principal.permissions().contains("customer:self")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Customer identity required");
+        }
+
+        return appointmentRepository.findByCustomer_Id(principal.customerId()).stream()
+                .map(appointment -> new CustomerAppointmentResponse(
+                        appointment.getId(), appointment.getVehicleNumber(), appointment.getRequestedDate(),
+                        appointment.getConfirmedDate(), appointment.getAppointmentTime(), appointment.getStatus()))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public List<AppointmentResponse> getAllAppointments() {
 
         return appointmentRepository.findAll()
@@ -668,14 +688,40 @@ public class AppointmentService {
 
         requireStatus(appointment, AppointmentStatus.APPROVED);
 
-        if (reason == null || reason.isBlank()) {
+        String normalizedReason = reason == null ? null : reason.trim();
+        if (normalizedReason == null || normalizedReason.isBlank()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Not completed reason is required"
             );
         }
 
-        appointment.setNotCompletedReason(reason.trim());
+        if (normalizedReason.length() > 1000) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Not completed reason cannot exceed 1000 characters"
+            );
+        }
+
+        LocalDate confirmedDate = appointment.getConfirmedDate();
+        LocalTime appointmentTime = appointment.getAppointmentTime();
+        if (confirmedDate == null || appointmentTime == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Appointment must have a confirmed date and time before it can be marked not completed"
+            );
+        }
+
+        LocalDateTime scheduledTime = LocalDateTime.of(confirmedDate, appointmentTime);
+        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneId.of("Asia/Colombo"));
+        if (now.isBefore(scheduledTime)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Appointment cannot be marked not completed before its scheduled time"
+            );
+        }
+
+        appointment.setNotCompletedReason(normalizedReason);
         appointment.setStaffNotes(normalizeOptional(staffNotes));
         appointment.setStatus(AppointmentStatus.NOT_COMPLETED);
 

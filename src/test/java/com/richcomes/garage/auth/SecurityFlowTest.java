@@ -1,5 +1,10 @@
 package com.richcomes.garage.auth;
 
+import com.richcomes.garage.appointment.controller.AppointmentController;
+import com.richcomes.garage.appointment.controller.CustomerAppointmentController;
+import com.richcomes.garage.appointment.dto.AppointmentResponse;
+import com.richcomes.garage.appointment.enums.AppointmentStatus;
+import com.richcomes.garage.appointment.service.AppointmentService;
 import com.richcomes.garage.auth.config.JwtConfig;
 import com.richcomes.garage.auth.config.JwtSettings;
 import com.richcomes.garage.auth.config.SecurityConfig;
@@ -13,7 +18,15 @@ import com.richcomes.garage.auth.security.AccountJwtAuthenticationConverter;
 import com.richcomes.garage.auth.security.SecurityErrorHandlers;
 import com.richcomes.garage.auth.service.AccessTokenService;
 import com.richcomes.garage.auth.service.AuthenticationService;
+import com.richcomes.garage.customer.controller.CustomerController;
+import com.richcomes.garage.customer.entity.Customer;
+import com.richcomes.garage.customer.enums.CustomerStatus;
+import com.richcomes.garage.customer.service.CustomerService;
 import com.richcomes.garage.employee.entity.Employee;
+import com.richcomes.garage.vehicle.controller.CustomerVehicleController;
+import com.richcomes.garage.vehicle.entity.Vehicle;
+import com.richcomes.garage.vehicle.repository.VehicleRepository;
+import com.richcomes.garage.vehicle.service.CustomerVehicleService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,8 +40,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.context.WebApplicationContext;
@@ -37,9 +52,11 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import java.security.KeyPair;
 import java.time.Clock;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.*;
@@ -62,17 +79,22 @@ class SecurityFlowTest {
     @Autowired private com.richcomes.garage.auth.service.CustomerRegistrationDelegationService customerDelegations;
     @Autowired private com.richcomes.garage.auth.service.CashierPermissionService cashierPermissions;
     @Autowired private com.richcomes.garage.customer.repository.CustomerRepository customerRepository;
+    @Autowired private VehicleRepository vehicles;
+    @Autowired private CustomerService customerService;
+    @Autowired private AppointmentService appointmentService;
     private MockMvc mvc;
     private UserAccount account;
     private Employee employee;
     private Role role;
     private String token;
+    private static final String NOT_COMPLETED_REASON = "Customer did not arrive";
     private static final String PASSWORD = "correct horse battery staple";
     private static final String LOGIN_JSON = "{\"username\":\"cashier.one\",\"password\":\"" + PASSWORD + "\"}";
 
     @BeforeEach
     void setUp() {
-        reset(accounts, accountService, recovery, customerAccountService, customerDelegations, customerRepository, cashierPermissions);
+        reset(accounts, accountService, recovery, customerAccountService, customerDelegations,
+                customerRepository, cashierPermissions, vehicles, customerService, appointmentService);
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
         employee = new Employee();
         ReflectionTestUtils.setField(employee, "id", UUID.fromString("00000000-0000-0000-0000-000000000001"));
@@ -315,9 +337,8 @@ class SecurityFlowTest {
 
     @Test
     void expiredTokenReturns401() throws Exception {
-        var past = Clock.fixed(JwtTokenTest.NOW.minusSeconds(901), ZoneOffset.UTC);
-        String expired = new AccessTokenService(encoder, settings, past).issue(42L).accessToken();
-        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + expired)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/me").header("Authorization", expiredBearer(account)))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -485,6 +506,380 @@ class SecurityFlowTest {
         customer.setStatus(com.richcomes.garage.customer.enums.CustomerStatus.SUSPENDED);
         mvc.perform(get("/api/customer/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void customerVehicleListUsesAuthenticatedCustomerIdAndReturnsOnlyPublicFields() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        var vehicle = new Vehicle();
+        ReflectionTestUtils.setField(vehicle, "id", 22L);
+        vehicle.setVehicleNumber("QA-1001");
+        vehicle.setVehicleType("Car");
+        vehicle.setBrand("Test Brand");
+        vehicle.setModel("Test Model");
+        vehicle.setColour("Blue");
+        vehicle.setEngineNumber("synthetic-internal-engine");
+        vehicle.setChassisNumber("synthetic-internal-chassis");
+        vehicle.setTagNumber("synthetic-internal-tag");
+        when(vehicles.findByCustomer_Id(9L)).thenReturn(List.of(vehicle));
+
+        mvc.perform(get("/api/customer/vehicles").param("customerId", "99")
+                        .header("X-Customer-Id", "99").header("Authorization", vehicleListBearer(customer)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().json("""
+                        [{
+                          "id": 22, "vehicleNumber": "QA-1001", "vehicleType": "Car",
+                          "brand": "Test Brand", "model": "Test Model", "colour": "Blue", "status": "ACTIVE"
+                        }]
+                        """, JsonCompareMode.STRICT));
+        verify(vehicles).findByCustomer_Id(9L);
+        verifyNoMoreInteractions(vehicles);
+    }
+
+    @Test
+    void customerVehicleListReturnsAnEmptyArray() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        when(vehicles.findByCustomer_Id(9L)).thenReturn(List.of());
+
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", vehicleListBearer(customer)))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]", JsonCompareMode.STRICT));
+        verify(vehicles).findByCustomer_Id(9L);
+    }
+
+    @Test
+    void customerVehicleListRequiresAValidBearer() throws Exception {
+        mvc.perform(get("/api/customer/vehicles")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", "Bearer invalid-token"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void customerVehicleListDeniesCashierOwnerAndTechnicalAdmin() throws Exception {
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        var owner = new Role("OWNER", "Owner");
+        owner.grantPermission(new Permission("customer:self", "Invalid staff grant"));
+        account.removeRole(role);
+        account.assignRole(owner);
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        var admin = UserAccount.technical("synthetic.technical", "synthetic-hash", new Role("ADMIN", "Technical"));
+        ReflectionTestUtils.setField(admin, "id", 72L);
+        admin.enable();
+        when(accounts.findOneById(72L)).thenReturn(Optional.of(admin));
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", vehicleListBearer(admin)))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void customerVehicleListRejectsSuspendedCustomerWithExistingBearer() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        String bearer = vehicleListBearer(customer);
+        customer.getCustomer().setStatus(CustomerStatus.SUSPENDED);
+
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", bearer))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void customerVehicleListRejectsDisabledAccountWithExistingBearer() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        String bearer = vehicleListBearer(customer);
+        customer.disable();
+
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", bearer))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void customerVehicleListRejectsRevokedBearer() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        String bearer = vehicleListBearer(customer);
+        customer.revokeTokens();
+
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", bearer))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void approvedCustomerReadsLeaveAdjacentRoutesAndMethodsDenied() throws Exception {
+        String bearer = vehicleListBearer(vehicleListCustomer(71L, 9L));
+        for (String path : List.of("/api/customer/vehicles/22/history", "/api/v1/vehicles", "/api/v1/appointments")) {
+            mvc.perform(get(path).header("Authorization", bearer)).andExpect(status().isForbidden());
+        }
+        mvc.perform(post("/api/customer/vehicles").header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/api/customer/vehicles/22").header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void customerDetailAndAppointmentReadsRequireEligibleCustomerIdentity() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        String revokedBearer = vehicleListBearer(customer);
+        customer.revokeTokens();
+        var suspendedCustomer = vehicleListCustomer(74L, 10L);
+        String suspendedBearer = vehicleListBearer(suspendedCustomer);
+        suspendedCustomer.getCustomer().setStatus(CustomerStatus.SUSPENDED);
+
+        var owner = new UserAccount(employee, "synthetic.owner", "synthetic-hash");
+        var ownerRole = new Role("OWNER", "Owner");
+        ownerRole.grantPermission(new Permission("customer:self", "Invalid staff grant"));
+        owner.assignRole(ownerRole);
+        String ownerBearer = registerSyntheticBearer(owner, 73L);
+        String adminBearer = registerSyntheticBearer(
+                UserAccount.technical("synthetic.technical", "synthetic-hash", new Role("ADMIN", "Technical")), 72L);
+
+        for (String path : List.of("/api/customer/vehicles/22", "/api/customer/appointments")) {
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+            mvc.perform(get(path).header("Authorization", "Bearer invalid"))
+                    .andExpect(status().isUnauthorized());
+            for (String ineligible : List.of(revokedBearer, suspendedBearer)) {
+                mvc.perform(get(path).header("Authorization", ineligible)).andExpect(status().isUnauthorized());
+            }
+            for (String nonCustomer : List.of("Bearer " + token, ownerBearer, adminBearer)) {
+                mvc.perform(get(path).header("Authorization", nonCustomer)).andExpect(status().isForbidden());
+            }
+        }
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void customerVehicleDetailReturnsOnlyApprovedFieldsAndKeepsNotFoundUniform() throws Exception {
+        String bearer = vehicleListBearer(vehicleListCustomer(71L, 9L));
+        var vehicle = new Vehicle();
+        ReflectionTestUtils.setField(vehicle, "id", 22L);
+        vehicle.setVehicleNumber("QA-1001");
+        vehicle.setVehicleType("Car");
+        vehicle.setBrand("Test Brand");
+        vehicle.setModel("Test Model");
+        vehicle.setColour("Blue");
+        vehicle.setEngineNumber("synthetic-internal-engine");
+        when(vehicles.findByIdAndCustomer_Id(22L, 9L)).thenReturn(Optional.of(vehicle));
+
+        mvc.perform(get("/api/customer/vehicles/22").header("Authorization", bearer).param("customerId", "99"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().json("""
+                        {"id": 22, "vehicleNumber": "QA-1001", "vehicleType": "Car",
+                         "brand": "Test Brand", "model": "Test Model", "colour": "Blue", "status": "ACTIVE"}
+                        """, JsonCompareMode.STRICT));
+        String rejected = mvc.perform(get("/api/customer/vehicles/23").header("Authorization", bearer))
+                .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+        mvc.perform(get("/api/customer/vehicles/24").header("Authorization", bearer))
+                .andExpect(status().isNotFound()).andExpect(content().string(rejected));
+        verify(vehicles).findByIdAndCustomer_Id(22L, 9L);
+        verify(vehicles).findByIdAndCustomer_Id(23L, 9L);
+        verify(vehicles).findByIdAndCustomer_Id(24L, 9L);
+        verifyNoMoreInteractions(vehicles);
+    }
+
+    @Test
+    void expiredJwtReturns401OnCustomerReadsAndStaffCustomerMutations() throws Exception {
+        String expiredCustomerBearer = expiredBearer(vehicleListCustomer(71L, 9L));
+        for (String path : List.of("/api/customer/vehicles", "/api/customer/vehicles/22", "/api/customer/appointments")) {
+            mvc.perform(get(path).header("Authorization", expiredCustomerBearer)).andExpect(status().isUnauthorized());
+        }
+
+        assignOwnerPermission("customer:manage", "Manage customers");
+        String expiredOwnerBearer = expiredBearer(account);
+        for (var request : customerMutationRequests()) {
+            mvc.perform(request.get().header("Authorization", expiredOwnerBearer)).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(vehicles, appointmentService, customerService);
+    }
+
+    @Test
+    void disabledCustomerAccountReturns401OnAppointmentListAndVehicleDetail() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        String bearer = vehicleListBearer(customer);
+        customer.disable();
+
+        for (String path : List.of("/api/customer/appointments", "/api/customer/vehicles/22")) {
+            mvc.perform(get(path).header("Authorization", bearer)).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(appointmentService, vehicles);
+    }
+
+    @Test
+    void customerRecordMutationsRejectUnauthorizedIdentitiesBeforeCallingService() throws Exception {
+        account.grantDirectPermission(new Permission("customer:manage", "Legacy staff grant"));
+        String customerBearer = vehicleListBearer(vehicleListCustomer(71L, 9L));
+        String adminBearer = registerSyntheticBearer(
+                UserAccount.technical("synthetic.technical", "synthetic-hash", new Role("ADMIN", "Technical")), 72L);
+
+        for (var request : customerMutationRequests()) {
+            mvc.perform(request.get()).andExpect(status().isUnauthorized());
+            mvc.perform(request.get().header("Authorization", "Bearer invalid")).andExpect(status().isUnauthorized());
+            for (String denied : List.of("Bearer " + token, customerBearer, adminBearer)) {
+                mvc.perform(request.get().header("Authorization", denied)).andExpect(status().isForbidden());
+            }
+        }
+        verifyNoInteractions(customerService);
+    }
+
+    @Test
+    void ownerWithCustomerManageCanReachExistingCustomerRecordMutations() throws Exception {
+        assignOwnerPermission("customer:manage", "Manage customers");
+
+        for (var request : customerMutationRequests()) {
+            mvc.perform(request.get().header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        }
+        verify(customerService).updateCustomer(eq(9L), any(), argThat(actor -> actor.accountId().equals(42L)));
+        verify(customerService).suspendCustomer(9L);
+        verify(customerService).activateCustomer(9L);
+    }
+
+    @Test
+    void ownerWithoutCustomerManageReturns403OnCustomerMutations() throws Exception {
+        assignOwnerPermission("customer:read", "Read customers");
+
+        for (var request : customerMutationRequests()) {
+            mvc.perform(request.get().header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(customerService);
+    }
+
+    @Test
+    void ownerWithAppointmentReadCanListStaffAppointments() throws Exception {
+        assignOwnerPermission("appointment:read", "Read appointments");
+        var appointment = new AppointmentResponse();
+        appointment.setId(105L);
+        when(appointmentService.getAllAppointments()).thenReturn(List.of(appointment));
+
+        mvc.perform(get("/api/v1/appointments").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(105));
+        verify(appointmentService).getAllAppointments();
+    }
+
+    @Test
+    void ownerWithAppointmentManageCanMarkAppointmentNotCompleted() throws Exception {
+        assignOwnerPermission("appointment:manage", "Manage appointments");
+
+        assertCanMarkAppointmentNotCompleted("Bearer " + token);
+    }
+
+    @Test
+    void cashierNeedsDirectAppointmentManageGrantToMarkAppointmentNotCompleted() throws Exception {
+        var permission = new Permission("appointment:manage", "Manage appointments");
+        role.grantPermission(permission);
+        String bearer = "Bearer " + token;
+
+        mvc.perform(markAppointmentNotCompletedRequest().header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(appointmentService);
+
+        account.grantDirectPermission(permission);
+
+        assertCanMarkAppointmentNotCompleted(bearer);
+    }
+
+    @Test
+    void customerCannotMarkAppointmentNotCompleted() throws Exception {
+        String bearer = vehicleListBearer(vehicleListCustomer(71L, 9L));
+
+        mvc.perform(markAppointmentNotCompletedRequest().header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void technicalAdminCannotMarkAppointmentNotCompleted() throws Exception {
+        var admin = new Role("ADMIN", "Technical support");
+        admin.grantPermission(new Permission("appointment:manage", "Accidental role grant"));
+        String bearer = registerSyntheticBearer(
+                UserAccount.technical("synthetic.technical", "synthetic-hash", admin), 72L);
+
+        mvc.perform(markAppointmentNotCompletedRequest().header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void unauthenticatedUserCannotMarkAppointmentNotCompleted() throws Exception {
+        mvc.perform(markAppointmentNotCompletedRequest()).andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    private void assertCanMarkAppointmentNotCompleted(String bearer) throws Exception {
+        var appointment = new AppointmentResponse();
+        appointment.setStatus(AppointmentStatus.NOT_COMPLETED);
+        when(appointmentService.markNotCompleted(105L, NOT_COMPLETED_REASON, null)).thenReturn(appointment);
+
+        mvc.perform(markAppointmentNotCompletedRequest().header("Authorization", bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("NOT_COMPLETED"));
+
+        verify(appointmentService).markNotCompleted(105L, NOT_COMPLETED_REASON, null);
+    }
+
+    private MockHttpServletRequestBuilder markAppointmentNotCompletedRequest() {
+        return patch("/api/v1/appointments/{id}/not-completed", 105L)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"" + NOT_COMPLETED_REASON + "\"}");
+    }
+
+    private String expiredBearer(UserAccount identity) {
+        var past = Clock.fixed(JwtTokenTest.NOW.minus(JwtSettings.ACCESS_TOKEN_LIFETIME).minusSeconds(1), ZoneOffset.UTC);
+        var expiredTokens = new AccessTokenService(encoder, settings, past);
+        return "Bearer " + expiredTokens.issue(identity.getId(), identity.getCredentialVersion()).accessToken();
+    }
+
+    private void assignOwnerPermission(String code, String description) {
+        account.removeRole(role);
+        var owner = new Role("OWNER", "Owner");
+        owner.grantPermission(new Permission(code, description));
+        account.assignRole(owner);
+    }
+
+    private List<Supplier<MockHttpServletRequestBuilder>> customerMutationRequests() {
+        return List.of(this::customerUpdateRequest,
+                () -> patch("/api/v1/customers/9/suspend"), () -> patch("/api/v1/customers/9/activate"));
+    }
+
+    private MockHttpServletRequestBuilder customerUpdateRequest() {
+        return put("/api/v1/customers/9").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"replacement@example.invalid\"}");
+    }
+
+    private String registerSyntheticBearer(UserAccount identity, Long accountId) {
+        identity.enable();
+        ReflectionTestUtils.setField(identity, "id", accountId);
+        when(accounts.findOneById(accountId)).thenReturn(Optional.of(identity));
+        return vehicleListBearer(identity);
+    }
+
+    private UserAccount vehicleListCustomer(Long accountId, Long customerId) {
+        var customer = new Customer();
+        ReflectionTestUtils.setField(customer, "id", customerId);
+        customer.setStatus(CustomerStatus.ACTIVE);
+        customer.setEmail("vehicle.customer@example.invalid");
+        var identity = UserAccount.customer(customer, "synthetic.vehicle.customer", "synthetic-placeholder",
+                new Role("CUSTOMER", "Customer identity"));
+        identity.recordCustomerIdentityProof(51L, "VEHICLE-TEST", customer.getEmail(), JwtTokenTest.NOW);
+        identity.setCustomerInitialPassword("synthetic-hash", JwtTokenTest.NOW);
+        identity.enable();
+        ReflectionTestUtils.setField(identity, "id", accountId);
+        when(accounts.findOneById(accountId)).thenReturn(Optional.of(identity));
+        return identity;
+    }
+
+    private String vehicleListBearer(UserAccount identity) {
+        return "Bearer " + tokens.issue(identity.getId(), identity.getCredentialVersion()).accessToken();
     }
 
     @Test
@@ -706,7 +1101,8 @@ class SecurityFlowTest {
             com.richcomes.garage.auth.controller.CustomerRegistrationDelegationController.class,
             com.richcomes.garage.auth.controller.CustomerMeController.class,
             com.richcomes.garage.auth.controller.CashierPermissionController.class,
-            BusinessProbe.class})
+            BusinessProbe.class, CustomerController.class, CustomerVehicleController.class, CustomerVehicleService.class,
+            AppointmentController.class, CustomerAppointmentController.class})
     static class TestConfig {
         @Bean com.richcomes.garage.auth.recovery.RecoveryService recoveryService() {
             return mock(com.richcomes.garage.auth.recovery.RecoveryService.class);
@@ -722,6 +1118,9 @@ class SecurityFlowTest {
             return mock(com.richcomes.garage.auth.service.UserAccountService.class);
         }
         @Bean UserAccountRepository accounts() { return mock(UserAccountRepository.class); }
+        @Bean VehicleRepository vehicles() { return mock(VehicleRepository.class); }
+        @Bean CustomerService customerService() { return mock(CustomerService.class); }
+        @Bean AppointmentService appointmentService() { return mock(AppointmentService.class); }
         @Bean com.richcomes.garage.customer.repository.CustomerRepository customerRepository() {
             return mock(com.richcomes.garage.customer.repository.CustomerRepository.class);
         }

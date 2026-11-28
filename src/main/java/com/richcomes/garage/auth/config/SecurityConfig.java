@@ -58,7 +58,13 @@ public class SecurityConfig {
                         .hasAuthority("technical:recovery")
                         .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/customer/me").hasAuthority("customer:self")
+                        .requestMatchers(HttpMethod.GET, "/api/customer/vehicles")
+                        .hasAuthority("customer:self")
+                        .requestMatchers(HttpMethod.GET, "/api/customer/vehicles/{id}")
+                        .hasAuthority("customer:self")
 
+                        .requestMatchers(HttpMethod.GET, "/api/customer/appointments")
+                        .hasAuthority("customer:self")
                         .requestMatchers(HttpMethod.POST, "/api/customer/appointments")
                         .hasAuthority("customer:self")
                         .requestMatchers(HttpMethod.PATCH, "/api/customer/appointments/{id}/cancel")

@@ -12,6 +12,8 @@ import com.richcomes.garage.customer.repository.CustomerRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -406,11 +408,12 @@ class CustomerContactSecurityTest {
 
     // Test 11 - Unauthorized role
 
-    @Test
-    void rejectsCustomerUpdateByUnauthorizedRole() {
+    @ParameterizedTest
+    @ValueSource(strings = {"CUSTOMER", "CASHIER", "ADMIN"})
+    void rejectsCustomerUpdateByUnauthorizedRole(String role) {
 
-        when(actor.accountId()).thenReturn(2L);
-        when(actor.roles()).thenReturn(Set.of("CUSTOMER"));
+        AccountPrincipal unauthorizedActor = new AccountPrincipal(
+                2L, null, "synthetic.actor", Set.of(role), Set.of("customer:manage"));
 
         CustomerUpdateRequest request =
                 new CustomerUpdateRequest();
@@ -419,7 +422,7 @@ class CustomerContactSecurityTest {
 
         assertThrows(
                 AccessDeniedException.class,
-                () -> updateCustomer(request)
+                () -> customerService.updateCustomer(CUSTOMER_ID, request, unauthorizedActor)
         );
 
         verifyNoInteractions(

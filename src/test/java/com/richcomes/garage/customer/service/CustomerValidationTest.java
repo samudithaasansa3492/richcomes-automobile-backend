@@ -251,7 +251,7 @@ class CustomerValidationTest {
 
         Customer customer = existingCustomer(CustomerStatus.ACTIVE);
 
-        when(customerRepository.findById(10L))
+        when(customerRepository.lockById(10L))
                 .thenReturn(Optional.of(customer));
 
         when(customerRepository.save(customer))
@@ -264,7 +264,9 @@ class CustomerValidationTest {
                 response.getStatus()
         );
 
-        verify(customerRepository).save(customer);
+        var repositoryOrder = inOrder(customerRepository);
+        repositoryOrder.verify(customerRepository).lockById(10L);
+        repositoryOrder.verify(customerRepository).save(customer);
     }
 
     @Test
@@ -272,7 +274,7 @@ class CustomerValidationTest {
 
         Customer customer = existingCustomer(CustomerStatus.SUSPENDED);
 
-        when(customerRepository.findById(10L))
+        when(customerRepository.lockById(10L))
                 .thenReturn(Optional.of(customer));
 
         when(customerRepository.save(customer))
@@ -285,7 +287,9 @@ class CustomerValidationTest {
                 response.getStatus()
         );
 
-        verify(customerRepository).save(customer);
+        var repositoryOrder = inOrder(customerRepository);
+        repositoryOrder.verify(customerRepository).lockById(10L);
+        repositoryOrder.verify(customerRepository).save(customer);
     }
 
     @Test
