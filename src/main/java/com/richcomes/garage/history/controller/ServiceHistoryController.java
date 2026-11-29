@@ -22,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/history")
@@ -203,12 +204,7 @@ public class ServiceHistoryController {
     @GetMapping("/technician/{technicianId}")
     public ResponseEntity<List<ServiceHistoryResponse>>
     getHistoryByTechnician(
-            @PathVariable Long technicianId) {
-
-        validatePositiveId(
-                technicianId,
-                "Technician ID"
-        );
+            @PathVariable UUID technicianId) {
 
         return ResponseEntity.ok(
                 serviceHistoryService

@@ -24,11 +24,17 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import java.util.UUID;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class ReportPdfServiceImplTest {
+
+    private static final UUID TECHNICIAN_ID =
+            UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
+
 
     @Mock
     private ReportService reportService;
@@ -245,7 +251,7 @@ class ReportPdfServiceImplTest {
                 REFERENCE_DATE,
                 null,
                 null,
-                10L,
+                TECHNICIAN_ID,
                 99L
         )).thenReturn(response);
 
@@ -255,7 +261,7 @@ class ReportPdfServiceImplTest {
                 REFERENCE_DATE,
                 null,
                 null,
-                10L,
+                TECHNICIAN_ID,
                 99L
         );
 
@@ -266,7 +272,7 @@ class ReportPdfServiceImplTest {
                 REFERENCE_DATE,
                 null,
                 null,
-                10L,
+                TECHNICIAN_ID,
                 99L
         );
     }

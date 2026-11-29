@@ -40,6 +40,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 public class ReportPdfServiceImpl implements ReportPdfService {
@@ -76,7 +77,7 @@ public class ReportPdfServiceImpl implements ReportPdfService {
             LocalDate referenceDate,
             LocalDate startDate,
             LocalDate endDate,
-            Long technicianId,
+            UUID technicianId,
             Long actorUserId
     ) {
         ReportType effectiveType = reportType != null ? reportType : ReportType.COMPREHENSIVE;
@@ -389,7 +390,7 @@ public class ReportPdfServiceImpl implements ReportPdfService {
         document.add(createVisualBreakdownTable(data.getEmployeePositionDistribution(), "Position"));
 
         addSectionTitle(document, "Technician Job & Revenue Performance");
-        PdfPTable techTable = createStyledTable(new float[]{1.2f, 1f, 1f, 1.2f, 1.2f, 1.8f, 1.8f});
+        PdfPTable techTable = createStyledTable(new float[]{2.8f, 1f, 1f, 1.2f, 1.2f, 1.8f, 1.8f});
         addTableHeader(techTable, "Tech ID", "Assigned", "Done", "Rate %", "Hours", "Billable (LKR)", "History Rev (LKR)");
         List<PerformanceReportResponse.TechnicianPerformanceItem> techItems = safeList(data.getTechnicianPerformances());
         if (techItems.isEmpty()) {
@@ -397,7 +398,7 @@ public class ReportPdfServiceImpl implements ReportPdfService {
         } else {
             boolean alt = false;
             for (PerformanceReportResponse.TechnicianPerformanceItem t : techItems) {
-                String techLabel = t.getTechnicianId() != null ? "#" + t.getTechnicianId() : "-";
+                String techLabel = t.getTechnicianId() != null ? t.getTechnicianId().toString() : "-";
                 addRowCell(techTable, techLabel, Element.ALIGN_LEFT, alt, BODY_BOLD_FONT);
                 addRowCell(techTable, String.valueOf(t.getTotalJobsAssigned()), Element.ALIGN_RIGHT, alt);
                 addRowCell(techTable, String.valueOf(t.getCompletedJobs()), Element.ALIGN_RIGHT, alt);

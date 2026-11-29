@@ -63,6 +63,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import java.util.UUID;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -72,6 +74,10 @@ import com.richcomes.garage.report.service.impl.ReportServiceImpl;
 @ExtendWith(MockitoExtension.class)
 @org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
 class ReportServiceImplTest {
+
+    private static final UUID TECHNICIAN_ID =
+            UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
+
 
     @Mock private ReportDateRangeResolver dateRangeResolver;
     @Mock private AppointmentService appointmentService;
@@ -515,7 +521,7 @@ class ReportServiceImplTest {
         when(customerService.getAllCustomers()).thenReturn(List.of(cust));
 
         // Employees
-        java.util.UUID empId = java.util.UUID.randomUUID();
+        UUID empId = TECHNICIAN_ID;
         EmployeeResponse emp = new EmployeeResponse(empId, "EMP-001", "John", "Doe", "123456789", EmployeePosition.TECHNICIAN, new BigDecimal("1000"), true);
         when(employeeService.getAllEmployees()).thenReturn(List.of(emp));
 
@@ -536,13 +542,13 @@ class ReportServiceImplTest {
     private void setupPerformanceMocks() {
         // Jobs
         ServiceJobDTO job = createServiceJobDTO("COMPLETED", startDate.atStartOfDay(), startDate.atTime(17, 0));
-        job.setAssignedEmployeeId(1L);
+        job.setAssignedEmployeeId(TECHNICIAN_ID);
         when(serviceJobService.getAllJobs()).thenReturn(List.of(job));
 
         // Service History
         ServiceHistoryResponse hist = new ServiceHistoryResponse();
         hist.setId(1L);
-        hist.setTechnicianId(1L);
+        hist.setTechnicianId(TECHNICIAN_ID);
         hist.setServiceDate(startDate);
         hist.setTotalCost(new BigDecimal("15000"));
         when(serviceHistoryService.getServiceHistoryByDateRange(any(), any(), anyInt(), anyInt()))
@@ -566,7 +572,7 @@ class ReportServiceImplTest {
         when(serviceJobPartService.getPartsByJobId(anyLong())).thenReturn(List.of(part));
 
         // Employees
-        java.util.UUID empId = java.util.UUID.randomUUID();
+        UUID empId = TECHNICIAN_ID;
         EmployeeResponse emp = new EmployeeResponse(empId, "EMP-001", "John", "Doe", "123456789", EmployeePosition.TECHNICIAN, new BigDecimal("1000"), true);
         when(employeeService.getAllEmployees()).thenReturn(List.of(emp));
 
@@ -594,7 +600,7 @@ class ReportServiceImplTest {
         dto.setJobNo("JOB-0001");
         dto.setVehicleId(1L);
         dto.setCustomerId(1L);
-        dto.setAssignedEmployeeId(1L);
+        dto.setAssignedEmployeeId(TECHNICIAN_ID);
         dto.setStatus(status);
         dto.setJobDate(jobDate);
         dto.setExpectedCompletionDate(jobDate.plusDays(1));

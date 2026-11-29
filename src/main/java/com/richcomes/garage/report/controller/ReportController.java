@@ -30,6 +30,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * Member 06 - Reports and Analytics.
@@ -231,17 +232,12 @@ public class ReportController {
             LocalDate endDate,
 
             @RequestParam(required = false)
-            Long technicianId,
+            UUID technicianId,
 
             @RequestParam(required = false)
             Long actorUserId) {
 
         validateDateRange(startDate, endDate);
-
-        validatePositiveId(
-                technicianId,
-                "technicianId"
-        );
 
         validatePositiveId(
                 actorUserId,
@@ -328,17 +324,12 @@ public class ReportController {
             LocalDate endDate,
 
             @RequestParam(required = false)
-            Long technicianId,
+            UUID technicianId,
 
             @RequestParam(required = false)
             Long actorUserId) {
 
         validateDateRange(startDate, endDate);
-
-        validatePositiveId(
-                technicianId,
-                "technicianId"
-        );
 
         validatePositiveId(
                 actorUserId,
@@ -505,7 +496,7 @@ public class ReportController {
             LocalDate endDate,
 
             @RequestParam(required = false)
-            Long technicianId,
+            UUID technicianId,
 
             @RequestParam(required = false)
             Long actorUserId) {

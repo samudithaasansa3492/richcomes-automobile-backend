@@ -1607,4 +1607,53 @@ class NotificationDeliveryWorkerTest {
                 notification.getDeliveredAt()
         );
     }
+
+    @Test
+    void consentRevokedAfterRateLimitShouldBlockRetry() {
+        when(provider.send(any())).thenReturn(failureResponse(
+                FailureCategory.PROVIDER_RATE_LIMITED, true));
+        worker.processPendingNotifications();
+        assertEquals(NotificationStatus.PENDING, notification.getStatus());
+        assertEquals(1, notification.getRetryCount());
+        notification.setNextRetryAt(Instant.now().minusSeconds(1));
+        when(consentService.isAllowed(10L, NotificationChannel.SMS,
+                "+94771234567")).thenReturn(false);
+        worker.processPendingNotifications();
+        verify(consentService, times(2)).isAllowed(10L, NotificationChannel.SMS,
+                "+94771234567");
+        verify(provider, times(1)).send(any());
+        assertEquals(NotificationStatus.FAILED, notification.getStatus());
+        assertNull(notification.getNextRetryAt());
+        assertEquals(1, notification.getRetryCount());
+    }
+
+    @Test
+    void ineligibleEmailShouldNotBeSubmitted() {
+        configureEmailNotification();
+        when(consentService.isAllowed(10L, NotificationChannel.EMAIL,
+                "customer@example.com")).thenReturn(false);
+        worker.processPendingNotifications();
+        verify(consentService).isAllowed(10L, NotificationChannel.EMAIL,
+                "customer@example.com");
+        verify(provider, never()).send(any());
+        assertEquals(NotificationStatus.FAILED, notification.getStatus());
+        assertNull(notification.getNextRetryAt());
+    }
+
+    @Test
+    void eligibleRetryShouldRevalidateBeforeEachProviderCall() {
+        when(provider.send(any())).thenReturn(failureResponse(
+                FailureCategory.PROVIDER_RATE_LIMITED, true)).thenReturn(successResponse());
+        worker.processPendingNotifications();
+        notification.setNextRetryAt(Instant.now().minusSeconds(1));
+        worker.processPendingNotifications();
+        InOrder order = inOrder(consentService, provider);
+        order.verify(consentService).isAllowed(10L, NotificationChannel.SMS,
+                "+94771234567");
+        order.verify(provider).send(any());
+        order.verify(consentService).isAllowed(10L, NotificationChannel.SMS,
+                "+94771234567");
+        order.verify(provider).send(any());
+        assertEquals(NotificationStatus.SENT, notification.getStatus());
+    }
 }

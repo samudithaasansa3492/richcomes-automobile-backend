@@ -11,6 +11,7 @@ import jakarta.validation.constraints.Positive;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.UUID;
 
 public class ServiceHistoryCreateRequest {
 
@@ -48,8 +49,7 @@ public class ServiceHistoryCreateRequest {
     // =====================================================
 
     @NotNull(message = "Technician ID is required")
-    @Positive(message = "Technician ID must be positive")
-    private Long technicianId;
+    private UUID technicianId;
 
     // =====================================================
     // BILLING INFORMATION
@@ -142,11 +142,11 @@ public class ServiceHistoryCreateRequest {
         this.summary = summary;
     }
 
-    public Long getTechnicianId() {
+    public UUID getTechnicianId() {
         return technicianId;
     }
 
-    public void setTechnicianId(Long technicianId) {
+    public void setTechnicianId(UUID technicianId) {
         this.technicianId = technicianId;
     }
 

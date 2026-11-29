@@ -18,6 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.UUID;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -26,6 +27,9 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class JobCompletionHistoryAdapterTest {
+
+    private static final UUID TECHNICIAN_ID =
+            UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
 
     @Mock
     private ServiceHistoryService serviceHistoryService;
@@ -58,7 +62,7 @@ class JobCompletionHistoryAdapterTest {
                 "Regular service - oil change, filter replacement"
         );
 
-        validRequest.setTechnicianId(5L);
+        validRequest.setTechnicianId(TECHNICIAN_ID);
         validRequest.setInvoiceId(200L);
 
         validRequest.setTotalCost(
@@ -357,29 +361,15 @@ class JobCompletionHistoryAdapterTest {
     // =====================================================
 
     @Test
-    void createHistoryFromJobCompletion_withNullTechnicianId_throwsException() {
+        void createHistoryFromJobCompletion_withNullTechnicianId_throwsException() {
 
         validRequest.setTechnicianId(null);
 
         assertInvalidRequest();
-    }
 
-    @Test
-    void createHistoryFromJobCompletion_withZeroTechnicianId_throwsException() {
-
-        validRequest.setTechnicianId(0L);
-
-        assertInvalidRequest();
-    }
-
-    @Test
-    void createHistoryFromJobCompletion_withNegativeTechnicianId_throwsException() {
-
-        validRequest.setTechnicianId(-1L);
-
-        assertInvalidRequest();
-    }
-
+        verify(serviceHistoryService)
+                .findExistingHistoryByJobId(100L);
+        }
     // =====================================================
     // INVOICE ID VALIDATION
     // =====================================================
@@ -632,7 +622,7 @@ class JobCompletionHistoryAdapterTest {
                 request.getSummary()
         );
 
-        assertEquals(5L, request.getTechnicianId());
+        assertEquals(TECHNICIAN_ID, request.getTechnicianId());
         assertEquals(200L, request.getInvoiceId());
 
         assertEquals(
@@ -775,7 +765,7 @@ class JobCompletionHistoryAdapterTest {
                 "Regular service - oil change, filter replacement"
         );
 
-        response.setTechnicianId(5L);
+        response.setTechnicianId(TECHNICIAN_ID);
         response.setInvoiceId(200L);
 
         response.setTotalCost(

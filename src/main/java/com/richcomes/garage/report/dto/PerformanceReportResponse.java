@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Member 06 - Performance Reports.
@@ -35,7 +36,7 @@ public class PerformanceReportResponse {
 
     public static class TechnicianPerformanceItem {
 
-        private Long technicianId;
+        private UUID technicianId;
         private long totalJobsAssigned;
         private long completedJobs;
         private long inProgressJobs;
@@ -50,11 +51,11 @@ public class PerformanceReportResponse {
         public TechnicianPerformanceItem() {
         }
 
-        public Long getTechnicianId() {
+        public UUID getTechnicianId() {
             return technicianId;
         }
 
-        public void setTechnicianId(Long technicianId) {
+        public void setTechnicianId(UUID technicianId) {
             this.technicianId = technicianId;
         }
 

@@ -26,6 +26,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.UUID;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -36,6 +37,9 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class ServiceHistoryServiceTest {
+
+    private static final UUID TECHNICIAN_ID =
+            UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
 
     @Mock
     private ServiceHistoryRepository serviceHistoryRepository;
@@ -66,7 +70,7 @@ class ServiceHistoryServiceTest {
         validCreateRequest.setServiceDate(LocalDate.of(2024, 1, 15));
         validCreateRequest.setOdometer(50000);
         validCreateRequest.setSummary("Regular service - oil change, filter replacement");
-        validCreateRequest.setTechnicianId(5L);
+        validCreateRequest.setTechnicianId(TECHNICIAN_ID);
         validCreateRequest.setInvoiceId(200L);
         validCreateRequest.setTotalCost(new BigDecimal("15000.00"));
         validCreateRequest.setNextServiceDate(LocalDate.of(2024, 7, 15));
@@ -81,7 +85,7 @@ class ServiceHistoryServiceTest {
         history.setServiceDate(LocalDate.of(2024, 1, 15));
         history.setOdometer(50000);
         history.setSummary("Regular service - oil change, filter replacement");
-        history.setTechnicianId(5L);
+        history.setTechnicianId(TECHNICIAN_ID);
         history.setInvoiceId(200L);
         history.setTotalCost(new BigDecimal("15000.00"));
         history.setNextServiceDate(LocalDate.of(2024, 7, 15));
@@ -216,7 +220,7 @@ class ServiceHistoryServiceTest {
         request.setServiceDate(LocalDate.of(2024, 1, 15));
         request.setOdometer(50000);
         request.setSummary("Regular service");
-        request.setTechnicianId(5L);
+        request.setTechnicianId(TECHNICIAN_ID);
         request.setInvoiceId(200L);
         request.setTotalCost(new BigDecimal("15000.00"));
         request.setNextServiceDate(LocalDate.now().plusMonths(6)); // Far enough for reminder
@@ -291,7 +295,7 @@ class ServiceHistoryServiceTest {
         request.setServiceDate(LocalDate.of(2024, 1, 15));
         request.setOdometer(50000);
         request.setSummary("Regular service");
-        request.setTechnicianId(5L);
+        request.setTechnicianId(TECHNICIAN_ID);
         request.setInvoiceId(200L);
         request.setTotalCost(new BigDecimal("15000.00"));
         request.setNextServiceDate(LocalDate.now().plusMonths(6));
@@ -435,13 +439,21 @@ class ServiceHistoryServiceTest {
 
     @Test
     void getServiceHistoryByTechnician_returnsList() {
-        when(serviceHistoryRepository.findByTechnicianIdOrderByServiceDateDesc(5L))
+        when(serviceHistoryRepository.findByTechnicianIdOrderByServiceDateDesc(TECHNICIAN_ID))
                 .thenReturn(List.of(savedHistory));
 
-        List<ServiceHistoryResponse> response = serviceHistoryService.getServiceHistoryByTechnician(5L);
+        List<ServiceHistoryResponse> response = serviceHistoryService.getServiceHistoryByTechnician(TECHNICIAN_ID);
 
         assertEquals(1, response.size());
-        assertEquals(5L, response.getFirst().getTechnicianId());
+        assertEquals(TECHNICIAN_ID, response.getFirst().getTechnicianId());
+    }
+
+    @Test
+    void getServiceHistoryByTechnician_withNullId_throwsBadRequest() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> serviceHistoryService.getServiceHistoryByTechnician(null));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verifyNoInteractions(serviceHistoryRepository);
     }
 
     // =====================================================
@@ -634,7 +646,7 @@ class ServiceHistoryServiceTest {
         assertEquals(LocalDate.of(2024, 1, 15), response.getServiceDate());
         assertEquals(50000, response.getOdometer());
         assertEquals("Regular service - oil change, filter replacement", response.getSummary());
-        assertEquals(5L, response.getTechnicianId());
+        assertEquals(TECHNICIAN_ID, response.getTechnicianId());
         assertEquals(200L, response.getInvoiceId());
         assertEquals(new BigDecimal("15000.00"), response.getTotalCost());
         assertEquals(LocalDate.of(2024, 7, 15), response.getNextServiceDate());
@@ -695,7 +707,7 @@ class ServiceHistoryServiceTest {
     @Test
     void create_rejectsMissingTechnician() {
         validCreateRequest.setTechnicianId(null);
-        assertInvalidCreate("Technician ID must be positive");
+        assertInvalidCreate("Technician ID is required");
     }
 
     @Test

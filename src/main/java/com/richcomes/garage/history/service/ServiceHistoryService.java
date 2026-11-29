@@ -30,6 +30,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 @Service
 @Transactional
@@ -388,12 +389,9 @@ public class ServiceHistoryService {
 
     @Transactional(readOnly = true)
     public List<ServiceHistoryResponse>
-    getServiceHistoryByTechnician(Long technicianId) {
+    getServiceHistoryByTechnician(UUID technicianId) {
 
-        validateId(
-                technicianId,
-                "Technician"
-        );
+        validateTechnicianId(technicianId);
 
         return serviceHistoryRepository
 
@@ -689,10 +687,7 @@ public class ServiceHistoryService {
                 "Vehicle"
         );
 
-        validateId(
-                request.getTechnicianId(),
-                "Technician"
-        );
+        validateTechnicianId(request.getTechnicianId());
 
         if (request.getInvoiceId() != null) {
 
@@ -908,6 +903,15 @@ public class ServiceHistoryService {
     // =====================================================
     // POSITIVE ID VALIDATION
     // =====================================================
+
+    private void validateTechnicianId(UUID technicianId) {
+        if (technicianId == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Technician ID is required"
+            );
+        }
+    }
 
     private void validateId(
 

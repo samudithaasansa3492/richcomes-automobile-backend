@@ -82,6 +82,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
+import java.util.UUID;
 
 @Service
 @Transactional(readOnly = true)
@@ -246,7 +247,7 @@ public class ReportServiceImpl implements ReportService {
             LocalDate referenceDate,
             LocalDate startDate,
             LocalDate endDate,
-            Long technicianId,
+            UUID technicianId,
             Long actorUserId
     ) {
         ReportPeriod effectivePeriod = period != null ? period : ReportPeriod.MONTHLY;
@@ -862,7 +863,7 @@ public class ReportServiceImpl implements ReportService {
     private PerformanceReportResponse buildPerformanceReport(
             ReportPeriod period,
             ReportDateRangeResolver.DateWindow window,
-            Long technicianIdFilter,
+            UUID technicianIdFilter,
             Long actorUserIdFilter
     ) {
         List<ServiceJobDTO> jobsInPeriod =
@@ -876,10 +877,10 @@ public class ReportServiceImpl implements ReportService {
         List<AuditLogResponse> auditLogs =
                 auditLogService.getAuditLogsByDateRange(startDateTime, endDateTime);
 
-        Map<Long, PerformanceReportResponse.TechnicianPerformanceItem> techMap = new LinkedHashMap<>();
+        Map<UUID, PerformanceReportResponse.TechnicianPerformanceItem> techMap = new LinkedHashMap<>();
 
         for (ServiceJobDTO job : jobsInPeriod) {
-            Long techId = job.getAssignedEmployeeId();
+            UUID techId = job.getAssignedEmployeeId();
             if (techId == null) {
                 continue;
             }
@@ -926,11 +927,11 @@ public class ReportServiceImpl implements ReportService {
         }
 
         // Accumulate completion durations per technician
-        Map<Long, List<Double>> completionHoursByTech = new HashMap<>();
+        Map<UUID, List<Double>> completionHoursByTech = new HashMap<>();
 
         for (ServiceJobDTO job : jobsInPeriod) {
 
-            Long techId = job.getAssignedEmployeeId();
+            UUID techId = job.getAssignedEmployeeId();
             String status = job.getStatus();
 
             if (techId == null) {
@@ -964,7 +965,7 @@ public class ReportServiceImpl implements ReportService {
         }
 
         for (ServiceHistoryResponse history : historiesInPeriod) {
-            Long techId = history.getTechnicianId();
+            UUID techId = history.getTechnicianId();
             if (techId == null) {
                 continue;
             }

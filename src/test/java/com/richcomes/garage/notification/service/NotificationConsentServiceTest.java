@@ -259,4 +259,34 @@ class NotificationConsentServiceTest {
 
         verifyNoInteractions(customerService);
     }
+
+    @Test
+    void changedMobileShouldRejectPreviouslyEligibleDestination() {
+        assertTrue(consentService.isAllowed(1L, NotificationChannel.SMS, "0771234567"));
+        when(customer.getMobile()).thenReturn("0779876543");
+        assertFalse(consentService.isAllowed(1L, NotificationChannel.SMS, "0771234567"));
+        verify(customerService, times(2)).getCustomerEntityById(1L);
+    }
+
+    @Test
+    void changedEmailShouldRejectPreviouslyEligibleDestination() {
+        assertTrue(consentService.isAllowed(1L, NotificationChannel.EMAIL, "customer@example.com"));
+        when(customer.getEmail()).thenReturn("new@example.com");
+        assertFalse(consentService.isAllowed(1L, NotificationChannel.EMAIL, "customer@example.com"));
+        verify(customerService, times(2)).getCustomerEntityById(1L);
+    }
+
+    @Test
+    void revokedSmsConsentShouldRejectPreviouslyEligibleDestination() {
+        assertTrue(consentService.isAllowed(1L, NotificationChannel.SMS, "0771234567"));
+        when(customer.isSmsConsent()).thenReturn(false);
+        assertFalse(consentService.isAllowed(1L, NotificationChannel.SMS, "0771234567"));
+    }
+
+    @Test
+    void revokedEmailVerificationShouldRejectPreviouslyEligibleDestination() {
+        assertTrue(consentService.isAllowed(1L, NotificationChannel.EMAIL, "customer@example.com"));
+        when(customer.isEmailVerified()).thenReturn(false);
+        assertFalse(consentService.isAllowed(1L, NotificationChannel.EMAIL, "customer@example.com"));
+    }
 }

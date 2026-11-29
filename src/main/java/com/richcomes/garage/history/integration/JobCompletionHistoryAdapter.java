@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * F1 Integration: Member 03 -> Member 06.
@@ -183,8 +184,7 @@ public class JobCompletionHistoryAdapter {
             );
         }
 
-        if (request.getTechnicianId() == null ||
-                request.getTechnicianId() <= 0) {
+        if (request.getTechnicianId() == null) {
 
             throw new IllegalArgumentException(
                     "Valid technician ID is required"
@@ -272,7 +272,7 @@ public class JobCompletionHistoryAdapter {
 
         private String summary;
 
-        private Long technicianId;
+        private UUID technicianId;
 
         private Long invoiceId;
 
@@ -331,11 +331,11 @@ public class JobCompletionHistoryAdapter {
             this.summary = summary;
         }
 
-        public Long getTechnicianId() {
+        public UUID getTechnicianId() {
             return technicianId;
         }
 
-        public void setTechnicianId(Long technicianId) {
+        public void setTechnicianId(UUID technicianId) {
             this.technicianId = technicianId;
         }
 

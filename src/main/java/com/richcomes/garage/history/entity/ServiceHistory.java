@@ -11,6 +11,7 @@ import jakarta.validation.constraints.Positive;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.UUID;
 import java.time.LocalDateTime;
 
 /**
@@ -75,9 +76,8 @@ public class ServiceHistory {
     // =====================================================
 
     @NotNull
-    @Positive
     @Column(name = "technician_id", nullable = false)
-    private Long technicianId;
+    private UUID technicianId;
 
     // =====================================================
     // BILLING INFORMATION
@@ -205,11 +205,11 @@ public class ServiceHistory {
         this.summary = summary;
     }
 
-    public Long getTechnicianId() {
+    public UUID getTechnicianId() {
         return technicianId;
     }
 
-    public void setTechnicianId(Long technicianId) {
+    public void setTechnicianId(UUID technicianId) {
         this.technicianId = technicianId;
     }
 

@@ -23,6 +23,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.UUID;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -31,6 +32,9 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class ServiceHistoryControllerTest {
+
+    private static final UUID TECHNICIAN_ID =
+            UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
 
     @Mock
     private ServiceHistoryService serviceHistoryService;
@@ -50,7 +54,7 @@ class ServiceHistoryControllerTest {
         validCreateRequest.setServiceDate(LocalDate.of(2024, 1, 15));
         validCreateRequest.setOdometer(50000);
         validCreateRequest.setSummary("Regular service");
-        validCreateRequest.setTechnicianId(5L);
+        validCreateRequest.setTechnicianId(TECHNICIAN_ID);
         validCreateRequest.setInvoiceId(200L);
         validCreateRequest.setTotalCost(new BigDecimal("15000.00"));
         validCreateRequest.setNextServiceDate(LocalDate.of(2024, 7, 15));
@@ -62,7 +66,7 @@ class ServiceHistoryControllerTest {
         sampleResponse.setServiceDate(LocalDate.of(2024, 1, 15));
         sampleResponse.setOdometer(50000);
         sampleResponse.setSummary("Regular service");
-        sampleResponse.setTechnicianId(5L);
+        sampleResponse.setTechnicianId(TECHNICIAN_ID);
         sampleResponse.setInvoiceId(200L);
         sampleResponse.setTotalCost(new BigDecimal("15000.00"));
         sampleResponse.setNextServiceDate(LocalDate.of(2024, 7, 15));
@@ -210,12 +214,14 @@ class ServiceHistoryControllerTest {
 
     @Test
     void getHistoryByTechnician_returnsList() {
-        when(serviceHistoryService.getServiceHistoryByTechnician(5L)).thenReturn(List.of(sampleResponse));
+        when(serviceHistoryService.getServiceHistoryByTechnician(TECHNICIAN_ID)).thenReturn(List.of(sampleResponse));
 
-        ResponseEntity<List<ServiceHistoryResponse>> response = controller.getHistoryByTechnician(5L);
+        ResponseEntity<List<ServiceHistoryResponse>> response = controller.getHistoryByTechnician(TECHNICIAN_ID);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals(1, response.getBody().size());
+        assertEquals(TECHNICIAN_ID, response.getBody().getFirst().getTechnicianId());
+        verify(serviceHistoryService).getServiceHistoryByTechnician(TECHNICIAN_ID);
     }
 
     // =====================================================

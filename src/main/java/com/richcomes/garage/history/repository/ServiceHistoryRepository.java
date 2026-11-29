@@ -15,6 +15,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
+import java.util.UUID;
 import java.util.List;
 import java.util.Optional;
 
@@ -43,7 +44,7 @@ public interface ServiceHistoryRepository
     // =====================================================
 
     List<ServiceHistory> findByTechnicianIdOrderByServiceDateDesc(
-            Long technicianId
+            UUID technicianId
     );
 
     // =====================================================
