@@ -82,4 +82,13 @@ public class InvoiceController {
                 invoiceService.issueInvoice(id)
         );
     }
+
+    @PostMapping("/{id}/cancel")
+    public ResponseEntity<InvoiceResponse> cancelInvoice(
+            @PathVariable("id") Long id
+    ) {
+        return ResponseEntity.ok(
+                invoiceService.cancelInvoice(id)
+        );
+    }
 }

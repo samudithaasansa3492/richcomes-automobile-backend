@@ -261,4 +261,36 @@ public class InvoiceService {
 
         return toResponse(invoice, items);
     }
+
+    @Transactional
+    public InvoiceResponse cancelInvoice(Long invoiceId) {
+        if (invoiceId == null || invoiceId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invoice ID must be positive"
+            );
+        }
+
+        Invoice invoice = invoiceRepository.findById(invoiceId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Invoice not found"
+                ));
+
+        try {
+            invoice.cancel();
+        } catch (IllegalStateException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    exception.getMessage()
+            );
+        }
+
+        invoiceRepository.save(invoice);
+
+        List<InvoiceItem> items =
+                invoiceItemRepository.findByInvoice_IdOrderByIdAsc(invoiceId);
+
+        return toResponse(invoice, items);
+    }
 }

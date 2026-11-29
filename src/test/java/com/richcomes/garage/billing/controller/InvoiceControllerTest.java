@@ -34,4 +34,28 @@ class InvoiceControllerTest {
 
         verify(invoiceService).issueInvoice(1L);
     }
+
+    @Test
+    void cancelsInvoice() {
+        InvoiceService invoiceService = mock(InvoiceService.class);
+        InvoiceController controller =
+                new InvoiceController(invoiceService);
+
+        InvoiceResponse response = new InvoiceResponse();
+        response.setStatus(InvoiceStatus.CANCELLED);
+
+        when(invoiceService.cancelInvoice(1L))
+                .thenReturn(response);
+
+        ResponseEntity<InvoiceResponse> result =
+                controller.cancelInvoice(1L);
+
+        assertEquals(200, result.getStatusCode().value());
+        assertEquals(
+                InvoiceStatus.CANCELLED,
+                result.getBody().getStatus()
+        );
+
+        verify(invoiceService).cancelInvoice(1L);
+    }
 }

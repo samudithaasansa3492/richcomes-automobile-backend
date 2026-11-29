@@ -115,6 +115,16 @@ public class Invoice {
         status = InvoiceStatus.ISSUED;
     }
 
+    public void cancel() {
+        if (status != InvoiceStatus.DRAFT) {
+            throw new IllegalStateException(
+                    "Only draft invoices can be cancelled"
+            );
+        }
+
+        status = InvoiceStatus.CANCELLED;
+    }
+
     public BigDecimal getSubtotal() {
         return subtotal;
     }
