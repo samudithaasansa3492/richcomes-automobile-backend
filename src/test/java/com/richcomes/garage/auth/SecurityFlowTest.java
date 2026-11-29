@@ -280,6 +280,41 @@ class SecurityFlowTest {
     }
 
     @Test
+    void pendingIntegrationRoutesRemainDeniedEvenWithOwnerPermissionGrants() throws Exception {
+        var ownerRole = new Role("OWNER", "Business owner");
+        for (String code : java.util.Set.of(
+                "billing:read", "billing:calculate", "billing:create", "billing:issue",
+                "billing:cancel", "payment:create", "payment:read", "payment:reverse",
+                "ledger:read", "ledger:adjust", "ledger:reverse",
+                "notification:read", "notification:send", "history:read")) {
+            ownerRole.grantPermission(new Permission(code, "Synthetic integration grant"));
+        }
+        account.assignRole(ownerRole);
+        // Exercise real signed-JWT conversion and the actual security filter chain.
+        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        for (var request : java.util.List.of(
+                get("/api/v1/billing/invoices"),
+                post("/api/v1/billing/invoices/drafts"),
+                post("/api/v1/billing/invoices/7/issue"),
+                post("/api/v1/billing/invoices/7/cancel"),
+                post("/api/v1/billing/invoices/7/payments"),
+                get("/api/v1/billing/invoices/7/payments"),
+                get("/api/v1/billing/invoices/7/payments/summary"),
+                get("/api/customer/vehicles/7/history"),
+                post("/api/v1/notifications/callback/7"))) {
+            mvc.perform(request.header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+        // A provider callback is not a public endpoint until its authentication
+        // and replay policy are approved. No provider calls occur in this test.
+        mvc.perform(post("/api/v1/notifications/callback/7")
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("MessageSid", "synthetic"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void tokenPermissionClaimsCannotOverrideDatabasePermissions() throws Exception {
         var claims = org.springframework.security.oauth2.jwt.JwtClaimsSet.builder()
                 .issuer(settings.issuer()).audience(java.util.List.of(settings.audience()))
