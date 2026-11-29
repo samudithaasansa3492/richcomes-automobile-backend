@@ -105,6 +105,16 @@ public class Invoice {
         status = InvoiceStatus.PAID;
     }
 
+    public void issue() {
+        if (status != InvoiceStatus.DRAFT) {
+            throw new IllegalStateException(
+                    "Only draft invoices can be issued"
+            );
+        }
+
+        status = InvoiceStatus.ISSUED;
+    }
+
     public BigDecimal getSubtotal() {
         return subtotal;
     }

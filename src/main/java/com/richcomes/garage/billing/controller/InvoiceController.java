@@ -73,4 +73,13 @@ public class InvoiceController {
                 )
         );
     }
+
+    @PostMapping("/{id}/issue")
+    public ResponseEntity<InvoiceResponse> issueInvoice(
+            @PathVariable("id") Long id
+    ) {
+        return ResponseEntity.ok(
+                invoiceService.issueInvoice(id)
+        );
+    }
 }
