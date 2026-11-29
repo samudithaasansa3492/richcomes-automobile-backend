@@ -349,6 +349,54 @@ class SecurityFlowTest {
     }
 
     @Test
+    void member06ReadRoutesAreExplicitlyAllowedButFutureRoutesFailClosed() throws Exception {
+        var ownerRole = new Role("OWNER", "Business owner");
+        for (String code : java.util.Set.of("history:read", "reminder:read", "notification:read", "audit:read")) {
+            ownerRole.grantPermission(new Permission(code, "Reviewed read authority"));
+        }
+        account.assignRole(ownerRole);
+        for (String path : java.util.List.of(
+                "/api/v1/history", "/api/v1/history/7", "/api/v1/history/test",
+                "/api/v1/history/vehicle/7", "/api/v1/history/job/7",
+                "/api/v1/history/technician/00000000-0000-0000-0000-000000000001",
+                "/api/v1/reminders", "/api/v1/reminders/7", "/api/v1/reminders/due",
+                "/api/v1/reminders/vehicle/7", "/api/v1/reminders/customer/7",
+                "/api/v1/notifications", "/api/v1/notifications/7", "/api/v1/notifications/test",
+                "/api/v1/notifications/customer/7", "/api/v1/notifications/vehicle/7",
+                "/api/v1/audit-logs", "/api/v1/audit-logs/7",
+                "/api/v1/audit-logs/entity/VEHICLE/7", "/api/v1/audit-logs/date-range",
+                "/api/v1/audit-logs/actor/7", "/api/v1/audit-logs/action/CREATE")) {
+            mvc.perform(get(path).header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.ok").value(true));
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        }
+        for (String module : java.util.List.of("history", "reminders", "notifications", "audit-logs")) {
+            for (String suffix : java.util.List.of("/future-sensitive", "/7/future-sensitive")) {
+                mvc.perform(get("/api/v1/" + module + suffix).header("Authorization", "Bearer " + token))
+                        .andExpect(status().isForbidden());
+            }
+        }
+        mvc.perform(get("/api/v1/history/technician/future-sensitive")
+                .header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void delegatedHistoryReadDoesNotGrantOtherMember06ReadRoutes() throws Exception {
+        for (String code : java.util.Set.of("history:read", "reminder:read", "notification:read", "audit:read")) {
+            role.grantPermission(new Permission(code, "Accidental shared grant"));
+            account.grantDirectPermission(new Permission(code, "Synthetic direct grant"));
+        }
+        mvc.perform(get("/api/v1/history/vehicle/7").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        for (String path : java.util.List.of("/api/v1/history/future-sensitive",
+                "/api/v1/history/7/future-sensitive", "/api/v1/reminders/7",
+                "/api/v1/notifications/7", "/api/v1/audit-logs/7")) {
+            mvc.perform(get(path).header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
     void pendingIntegrationRoutesRemainDeniedEvenWithOwnerPermissionGrants() throws Exception {
         var ownerRole = new Role("OWNER", "Business owner");
         for (String code : java.util.Set.of(
@@ -805,7 +853,20 @@ class SecurityFlowTest {
     static class BusinessProbe {
         @GetMapping("/api/v1/vehicles") Map<String, Boolean> vehicles() { return Map.of("ok", true); }
         @PutMapping("/api/v1/vehicles/{id}") Map<String, Boolean> updateVehicle() { return Map.of("ok", true); }
-        @GetMapping("/api/v1/audit-logs") Map<String, Boolean> audit() { return Map.of("ok", true); }
+        // Test-only handlers deliberately include hypothetical future routes.
+        // An unexpected grant must produce 200, not be hidden by an unmapped 404.
+        @GetMapping({
+                "/api/v1/history", "/api/v1/history/{id}", "/api/v1/history/test",
+                "/api/v1/history/vehicle/{id}", "/api/v1/history/job/{id}", "/api/v1/history/technician/{id}",
+                "/api/v1/reminders", "/api/v1/reminders/{id}", "/api/v1/reminders/due",
+                "/api/v1/reminders/vehicle/{id}", "/api/v1/reminders/customer/{id}",
+                "/api/v1/notifications", "/api/v1/notifications/{id}", "/api/v1/notifications/test",
+                "/api/v1/notifications/customer/{id}", "/api/v1/notifications/vehicle/{id}",
+                "/api/v1/audit-logs", "/api/v1/audit-logs/{id}", "/api/v1/audit-logs/entity/{type}/{id}",
+                "/api/v1/audit-logs/date-range", "/api/v1/audit-logs/actor/{id}", "/api/v1/audit-logs/action/{action}",
+                "/api/v1/{module}/future-sensitive", "/api/v1/{module}/7/future-sensitive"
+        })
+        Map<String, Boolean> member06Read() { return Map.of("ok", true); }
         @GetMapping("/api/v1/billing/invoices/{id}") Map<String, Boolean> invoice() { return Map.of("ok", true); }
         @PostMapping("/api/v1/billing/calculate") Map<String, Boolean> calculate() { return Map.of("ok", true); }
     }
