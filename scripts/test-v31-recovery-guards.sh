@@ -107,7 +107,7 @@ done
 
 (
   cd "$tmp/snapshot"
-  sha256sum garage.dump flyway-history.dump > SHA256SUMS
+  sha256sum --text garage.dump flyway-history.dump > SHA256SUMS
 )
 
 # =====================================================
@@ -237,7 +237,7 @@ reject 'tampered V31 archive' 'Source archive checksum mismatch'
 
 (
   cd "$tmp/snapshot"
-  sha256sum garage.dump flyway-history.dump > SHA256SUMS
+  sha256sum --text garage.dump flyway-history.dump > SHA256SUMS
 )
 
 printf '%064d  /tmp/forbidden\n' 0 >> "$tmp/snapshot/SHA256SUMS"
@@ -252,7 +252,7 @@ reject 'unexpected archive member' 'Unexpected archive hash manifest'
 
 (
   cd "$tmp/snapshot"
-  sha256sum garage.dump flyway-history.dump > SHA256SUMS
+  sha256sum --text garage.dump flyway-history.dump > SHA256SUMS
 )
 
 if bash "$repo/scripts/railway-offsite-v31-backup.sh" \
