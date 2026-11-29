@@ -1,6 +1,7 @@
 package com.richcomes.garage.vehicle.service;
 
 import com.richcomes.garage.auth.security.AccountPrincipal;
+import com.richcomes.garage.history.service.ServiceHistoryService;
 import com.richcomes.garage.vehicle.dto.CustomerVehicleResponse;
 import com.richcomes.garage.vehicle.entity.Vehicle;
 import com.richcomes.garage.vehicle.repository.VehicleRepository;
@@ -15,9 +16,13 @@ import java.util.Set;
 @Service
 public class CustomerVehicleService {
     private final VehicleRepository vehicles;
+    private final ServiceHistoryService serviceHistoryService;
 
-    public CustomerVehicleService(VehicleRepository vehicles) {
+    public CustomerVehicleService(
+            VehicleRepository vehicles,
+            ServiceHistoryService serviceHistoryService) {
         this.vehicles = vehicles;
+        this.serviceHistoryService = serviceHistoryService;
     }
 
     @Transactional(readOnly = true)

@@ -1,6 +1,7 @@
 package com.richcomes.garage.vehicle.service;
 
 import com.richcomes.garage.auth.security.AccountPrincipal;
+import com.richcomes.garage.history.service.ServiceHistoryService;
 import com.richcomes.garage.vehicle.dto.CustomerVehicleResponse;
 import com.richcomes.garage.vehicle.entity.Vehicle;
 import com.richcomes.garage.vehicle.enums.VehicleStatus;
@@ -32,6 +33,7 @@ class CustomerVehicleServiceTest {
     private static final Set<String> SELF_PERMISSION = Set.of("customer:self");
 
     @Mock VehicleRepository vehicles;
+    @Mock ServiceHistoryService serviceHistoryService;
     @InjectMocks CustomerVehicleService service;
 
     @Test
