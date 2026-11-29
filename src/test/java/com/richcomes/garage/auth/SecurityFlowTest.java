@@ -280,6 +280,75 @@ class SecurityFlowTest {
     }
 
     @Test
+    void ownerBillingReadAndCalculationRequireSeparateCurrentPermissions() throws Exception {
+        var ownerRole = new Role("OWNER", "Business owner");
+        account.assignRole(ownerRole);
+        mvc.perform(get("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        ownerRole.grantPermission(new Permission("billing:read", "Read invoices"));
+        mvc.perform(get("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.ok").value(true));
+        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        ownerRole.grantPermission(new Permission("billing:calculate", "Calculate invoice"));
+        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.ok").value(true));
+        mvc.perform(post("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        mvc.perform(delete("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void cashierBillingCalculationRequiresIndividualGrantAndRevocationIsImmediate() throws Exception {
+        var calculation = new Permission("billing:calculate", "Calculate invoice");
+        var read = new Permission("billing:read", "Read invoices");
+        role.grantPermission(calculation);
+        role.grantPermission(read);
+        account.grantDirectPermission(read);
+        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        account.grantDirectPermission(calculation);
+        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/billing/invoices/7/payments").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        account.revokeDirectPermission(calculation);
+        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void technicalAdminCannotUseBillingEvenWithAccidentalBillingGrants() throws Exception {
+        var admin = new Role("ADMIN", "Technical support");
+        for (String code : java.util.Set.of("billing:read", "billing:calculate", "billing:create",
+                "billing:issue", "billing:cancel", "payment:create", "payment:read")) {
+            admin.grantPermission(new Permission(code, "Accidental business grant"));
+        }
+        var developer = UserAccount.technical("developer.one", passwords.encode(PASSWORD), admin);
+        developer.enable();
+        ReflectionTestUtils.setField(developer, "id", 42L);
+        when(accounts.findOneById(42L)).thenReturn(Optional.of(developer));
+        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        for (var request : java.util.List.of(
+                get("/api/v1/billing/invoices/7"), post("/api/v1/billing/calculate"),
+                get("/api/v1/billing/invoices"), post("/api/v1/billing/invoices/drafts"),
+                post("/api/v1/billing/invoices/7/issue"), post("/api/v1/billing/invoices/7/cancel"),
+                post("/api/v1/billing/invoices/7/payments"), get("/api/v1/billing/invoices/7/payments"),
+                get("/api/v1/billing/invoices/7/payments/summary"))) {
+            mvc.perform(request.header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
     void pendingIntegrationRoutesRemainDeniedEvenWithOwnerPermissionGrants() throws Exception {
         var ownerRole = new Role("OWNER", "Business owner");
         for (String code : java.util.Set.of(
@@ -515,6 +584,14 @@ class SecurityFlowTest {
             mvc.perform(get(forbidden).header("Authorization", "Bearer " + token))
                     .andExpect(status().isForbidden());
         }
+        for (var request : java.util.List.of(
+                get("/api/v1/billing/invoices/7"), post("/api/v1/billing/calculate"),
+                post("/api/v1/billing/invoices/7/payments"), get("/api/v1/billing/invoices/7/payments"),
+                get("/api/customer/vehicles/7/history"), get("/api/customer/vehicles/8/history"),
+                post("/api/v1/notifications/callback/7"))) {
+            mvc.perform(request.header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
         verify(customerRepository).findById(9L);
 
         customer.setStatus(com.richcomes.garage.customer.enums.CustomerStatus.SUSPENDED);
@@ -729,6 +806,8 @@ class SecurityFlowTest {
         @GetMapping("/api/v1/vehicles") Map<String, Boolean> vehicles() { return Map.of("ok", true); }
         @PutMapping("/api/v1/vehicles/{id}") Map<String, Boolean> updateVehicle() { return Map.of("ok", true); }
         @GetMapping("/api/v1/audit-logs") Map<String, Boolean> audit() { return Map.of("ok", true); }
+        @GetMapping("/api/v1/billing/invoices/{id}") Map<String, Boolean> invoice() { return Map.of("ok", true); }
+        @PostMapping("/api/v1/billing/calculate") Map<String, Boolean> calculate() { return Map.of("ok", true); }
     }
 
     @Configuration(proxyBeanMethods = false)
