@@ -45,6 +45,9 @@ public class AppointmentService {
                     "^(?:[A-Z]{2,3}|[0-9]{2,3})-[0-9]{4}$"
             );
 
+    private static final ZoneId BUSINESS_ZONE =
+            ZoneId.of("Asia/Colombo");
+
     private final AppointmentRepository appointmentRepository;
     private final CustomerService customerService;
     private final VehicleService vehicleService;
@@ -125,7 +128,8 @@ public class AppointmentService {
             );
         }
 
-        if (request.getRequestedDate().isBefore(LocalDate.now())) {
+        if (request.getRequestedDate().isBefore(
+                LocalDate.now(clock.withZone(BUSINESS_ZONE)))) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Requested date cannot be in the past"
@@ -230,7 +234,8 @@ public class AppointmentService {
 
         LocalDate requestedDate = request.getRequestedDate();
 
-        if (requestedDate == null || requestedDate.isBefore(LocalDate.now())) {
+        if (requestedDate == null || requestedDate.isBefore(
+                LocalDate.now(clock.withZone(BUSINESS_ZONE)))) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Requested date must be today or a future date"
@@ -325,7 +330,7 @@ public class AppointmentService {
         LocalDate requestedDate = request.getRequestedDate();
 
         if (requestedDate == null
-                || requestedDate.isBefore(LocalDate.now())) {
+                || requestedDate.isBefore(LocalDate.now(clock.withZone(BUSINESS_ZONE)))) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Requested date must be today or a future date"
@@ -459,7 +464,7 @@ public class AppointmentService {
     @Transactional(readOnly = true)
     public List<AppointmentResponse> getTodayApprovedAppointments() {
 
-        LocalDate today = LocalDate.now(ZoneId.of("Asia/Colombo"));
+        LocalDate today = LocalDate.now(clock.withZone(BUSINESS_ZONE));
 
         return appointmentRepository
                 .findByConfirmedDateAndStatusOrderByAppointmentTimeAscIdAsc(
@@ -626,7 +631,7 @@ public class AppointmentService {
                 LocalDateTime.of(confirmedDate, appointmentTime);
 
         LocalDateTime now =
-                LocalDateTime.now(ZoneId.of("Asia/Colombo"));
+                LocalDateTime.now(clock.withZone(BUSINESS_ZONE));
 
         if (schedule.isBefore(now)) {
             throw new ResponseStatusException(
@@ -723,7 +728,8 @@ public class AppointmentService {
         }
 
         LocalDateTime scheduledTime = LocalDateTime.of(confirmedDate, appointmentTime);
-        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneId.of("Asia/Colombo"));
+        LocalDateTime now = LocalDateTime.now(clock.withZone(BUSINESS_ZONE));
+
         if (now.isBefore(scheduledTime)) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
