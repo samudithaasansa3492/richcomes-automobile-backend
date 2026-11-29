@@ -124,6 +124,83 @@ class CiFlywayMigrate {
         }
     }
 
+    // Clone the disposable V32 database, not a hosted database. The main CI
+    // fixture remains empty; the populated clone is discarded with the container.
+    private static void verifyV33PreservesLegacyHistory(String url, String password) {
+        String maintenanceUrl = url.replace("/richcomes_context?", "/postgres?");
+        String fixtureUrl = url.replace("/richcomes_context?", "/richcomes_v33_preservation?");
+        var maintenance = new JdbcTemplate(new DriverManagerDataSource(maintenanceUrl, "postgres", password));
+        maintenance.execute("CREATE DATABASE richcomes_v33_preservation TEMPLATE richcomes_context");
+        var fixture = new JdbcTemplate(new DriverManagerDataSource(fixtureUrl, "postgres", password));
+        verifyHistory(fixture, 32);
+        Long customerId = fixture.queryForObject("""
+                INSERT INTO garage.customers (customer_type, name, address, mobile, city)
+                VALUES ('COMPANY', 'CI synthetic V33 customer', 'Synthetic address', '0700000000', 'Test city')
+                RETURNING id
+                """, Long.class);
+        Long vehicleId = fixture.queryForObject("""
+                INSERT INTO garage.vehicles (customer_id, vehicle_number, vehicle_type)
+                VALUES (?, 'CI-0001', 'CAR') RETURNING id
+                """, Long.class, customerId);
+        Long historyId = fixture.queryForObject("""
+                INSERT INTO garage.service_history
+                    (vehicle_id, job_id, service_date, odometer, summary, technician_id, total_cost)
+                VALUES (?, 900001, DATE '2026-01-01', 12345, 'Synthetic legacy history', 900002, 12.34)
+                RETURNING id
+                """, Long.class, vehicleId);
+        String rowQuery = "SELECT to_jsonb(h)::text FROM garage.service_history h WHERE id = ?";
+        String historyQuery = "SELECT jsonb_agg(to_jsonb(h) ORDER BY installed_rank)::text FROM public.flyway_schema_history h";
+        String beforeRow = fixture.queryForObject(rowQuery, String.class, historyId);
+        String beforeHistory = fixture.queryForObject(historyQuery, String.class);
+        if (beforeRow == null || beforeHistory == null) {
+            throw new AssertionError("Missing committed preservation fixture");
+        }
+
+        boolean rejected = false;
+        try {
+            flyway(fixtureUrl, password, "33").migrate();
+        } catch (org.flywaydb.core.api.FlywayException expected) {
+            for (Throwable cause = expected; cause != null; cause = cause.getCause()) {
+                if (cause instanceof java.sql.SQLException sql
+                        && "P0001".equals(sql.getSQLState())
+                        && sql.getMessage() != null
+                        && sql.getMessage().contains("Technician UUID migration blocked: existing service history requires verified employee ID mapping.")) {
+                    rejected = true;
+                    break;
+                }
+            }
+            if (!rejected) {
+                throw new AssertionError("V33 failed for an unexpected reason", expected);
+            }
+        }
+        if (!rejected) {
+            throw new AssertionError("V33 unexpectedly migrated populated legacy service history");
+        }
+
+        verifyHistory(fixture, 32);
+        String afterRow = fixture.queryForObject(rowQuery, String.class, historyId);
+        String afterHistory = fixture.queryForObject(historyQuery, String.class);
+        Boolean legacySchemaPreserved = fixture.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM pg_attribute
+                    WHERE attrelid = to_regclass('garage.service_history')
+                      AND attname = 'technician_id' AND NOT attisdropped
+                      AND atttypid = 'bigint'::regtype AND attnotnull
+                ) AND NOT EXISTS (
+                    SELECT 1 FROM pg_constraint
+                    WHERE conrelid = to_regclass('garage.service_history')
+                      AND conname = 'fk_service_history_technician'
+                ) AND to_regclass('garage.idx_service_history_technician') IS NULL
+                """, Boolean.class);
+        if (!beforeRow.equals(afterRow) || !beforeHistory.equals(afterHistory)
+                || !Boolean.TRUE.equals(legacySchemaPreserved)
+                || !Long.valueOf(1).equals(fixture.queryForObject(
+                        "SELECT count(*) FROM garage.service_history", Long.class))) {
+            throw new AssertionError("Rejected V33 changed committed legacy history or schema");
+        }
+        System.out.println("PASS: real PostgreSQL V33 rejected populated V32; legacy row, schema and Flyway history preserved");
+    }
+
     public static void main(String[] args) throws java.sql.SQLException {
         if (args.length != 3 ||
             !args[0].matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/richcomes_context\\?sslmode=disable") ||
@@ -142,6 +219,12 @@ class CiFlywayMigrate {
         flyway(args[0], args[1], "32").migrate();
         verifyHistory(jdbc, 32);
         requireRejection(guard, 32);
+        verifyV33PreservesLegacyHistory(args[0], args[1]);
+        verifyHistory(jdbc, 32);
+        if (!Long.valueOf(0).equals(jdbc.queryForObject(
+                "SELECT count(*) FROM garage.service_history", Long.class))) {
+            throw new AssertionError("Preservation fixture leaked into main disposable database");
+        }
 
         var current = flyway(args[0], args[1], null);
         current.migrate();
