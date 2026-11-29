@@ -23,6 +23,7 @@ import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.customer.enums.CustomerStatus;
 import com.richcomes.garage.customer.service.CustomerService;
 import com.richcomes.garage.employee.entity.Employee;
+import com.richcomes.garage.history.service.ServiceHistoryService;
 import com.richcomes.garage.vehicle.controller.CustomerVehicleController;
 import com.richcomes.garage.vehicle.entity.Vehicle;
 import com.richcomes.garage.vehicle.repository.VehicleRepository;
@@ -1119,6 +1120,7 @@ class SecurityFlowTest {
         }
         @Bean UserAccountRepository accounts() { return mock(UserAccountRepository.class); }
         @Bean VehicleRepository vehicles() { return mock(VehicleRepository.class); }
+        @Bean ServiceHistoryService serviceHistoryService() { return mock(ServiceHistoryService.class); }
         @Bean CustomerService customerService() { return mock(CustomerService.class); }
         @Bean AppointmentService appointmentService() { return mock(AppointmentService.class); }
         @Bean com.richcomes.garage.customer.repository.CustomerRepository customerRepository() {
