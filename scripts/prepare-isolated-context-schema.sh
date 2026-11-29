@@ -93,14 +93,46 @@ class CiFlywayMigrate {
         throw new AssertionError("Startup guard incorrectly accepted disposable V" + version);
     }
 
-    public static void main(String[] args) {
+    // A synthetic metadata-only role is deliberately less privileged than
+    // the deployed application role. All fixture DDL is rolled back.
+    // The caller already validated the disposable container and loopback URL.
+    private static void requireLimitedRoleAcceptance(DriverManagerDataSource dataSource, int version)
+            throws java.sql.SQLException {
+        try (var connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                var jdbc = new JdbcTemplate(
+                        new org.springframework.jdbc.datasource.SingleConnectionDataSource(connection, true));
+                jdbc.execute("CREATE ROLE richcomes_ci_guard_reader NOLOGIN NOINHERIT NOSUPERUSER "
+                        + "NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS");
+                jdbc.execute("GRANT USAGE ON SCHEMA garage, public TO richcomes_ci_guard_reader");
+                jdbc.execute("SET LOCAL ROLE richcomes_ci_guard_reader");
+
+                String actor = jdbc.queryForObject("SELECT current_user", String.class);
+                Boolean historyReadable = jdbc.queryForObject(
+                        "SELECT has_table_privilege(current_user, 'public.flyway_schema_history', 'SELECT')",
+                        Boolean.class);
+                if (!"richcomes_ci_guard_reader".equals(actor) || !Boolean.FALSE.equals(historyReadable)) {
+                    throw new AssertionError("Synthetic guard role is not isolated from Flyway history");
+                }
+                new SchemaCompatibilityStartupGuard(jdbc).run(null);
+                System.out.println("PASS: real PostgreSQL V" + version
+                        + " schema accepted by metadata-only role without Flyway history SELECT");
+            } finally {
+                connection.rollback();
+            }
+        }
+    }
+
+    public static void main(String[] args) throws java.sql.SQLException {
         if (args.length != 3 ||
             !args[0].matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/richcomes_context\\?sslmode=disable") ||
             !args[1].startsWith("synthetic-") ||
             !args[2].matches("[0-9]+") || Integer.parseInt(args[2]) < 33) {
             throw new IllegalArgumentException("Only disposable CI localhost with V33+ source is allowed");
         }
-        var jdbc = new JdbcTemplate(new DriverManagerDataSource(args[0], "postgres", args[1]));
+        var dataSource = new DriverManagerDataSource(args[0], "postgres", args[1]);
+        var jdbc = new JdbcTemplate(dataSource);
         var guard = new SchemaCompatibilityStartupGuard(jdbc);
 
         flyway(args[0], args[1], "31").migrate();
@@ -118,6 +150,14 @@ class CiFlywayMigrate {
         verifyHistory(jdbc, latest);
         guard.run(null);
         System.out.println("PASS: real PostgreSQL V" + latest + " schema accepted by startup guard");
+        requireLimitedRoleAcceptance(dataSource, latest);
+        Boolean fixtureRemaining = jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'richcomes_ci_guard_reader')",
+                Boolean.class);
+        if (!Boolean.FALSE.equals(fixtureRemaining)) {
+            throw new AssertionError("Synthetic metadata role was not rolled back");
+        }
+        System.out.println("PASS: real PostgreSQL synthetic metadata role rolled back");
         System.out.println("PASS: Flyway current-source migration and checksum validation");
     }
 }
