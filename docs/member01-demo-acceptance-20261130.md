@@ -4,7 +4,7 @@
 
 ## 1. Safe setup
 
-Use a separate clean checkout of validation branch `validation/member01-post-pr88-combined`, pinned to commit `cd0703a9af37cc512b5b3efefdd225d587321922`. Do not merge this branch. Use WSL/Linux with Docker Compose v2, OpenSSL, curl and Python 3. Do not use a real .env, Supabase URL, real credentials or personal data. The existing team-dev script uses a fixed Compose project name per OS user and a fixed local state directory; if another teammate/demo fixture is running under that user, stop and coordinate before starting a new fixture. Never remove somebody else's data.
+Use a separate clean checkout of validation branch `validation/member01-post-pr88-combined`, pinned to commit `e4a63357c214188d9dad51dc17ea29b4e3d9a3f8`. Do not merge this branch. Use WSL/Linux with Docker Compose v2, OpenSSL, curl and Python 3. Do not use a real .env, Supabase URL, real credentials or personal data. The existing team-dev script uses a fixed Compose project name per OS user and a fixed local state directory; if another teammate/demo fixture is running under that user, stop and coordinate before starting a new fixture. Never remove somebody else's data.
 
 From the clean validation checkout, after confirming there is no existing fixture to preserve:
 
@@ -51,10 +51,10 @@ Use a fresh synthetic employee and a separate randomly chosen local password (15
 {"employeeCode":"DEMO-03","nic":"000000000V","firstName":"Demo","lastName":"Cashier","phone":"0700000000","position":"CASHIER","paymentRate":0}
 ```
 
-Use a unique synthetic code/NIC for each run. Expect 201 and UUID id. GET by UUID, PUT with updated synthetic fields, then create an account using POST /api/accounts with that employeeId, unique username, local password and roleCodes ["CASHIER"]. Expect 201, enabled false, no password/hash. Login before enable must fail (401); OWNER PATCH /api/accounts/{id}/enable, then login must succeed. OWNER PATCH /api/accounts/{id}/disable; the earlier JWT must return 401 on /api/auth/me. OWNER PATCH /api/employees/{uuid}/deactivate should return active false for this separate fixture employee. Do not disable or deactivate the seeded owner. Do not create a real owner or technical ADMIN via these tests.
+Use a unique synthetic code/NIC for each run. Expect 201 and UUID id. GET by UUID, PUT with updated synthetic fields, then create an account using POST /api/accounts with that employeeId, unique username, local password and roleCodes ["CASHIER"]. Expect 201, enabled false, no password/hash. Login before enable must fail (401); OWNER PATCH /api/accounts/{id}/enable, then login must succeed. OWNER PATCH /api/accounts/{id}/disable; the earlier JWT must return 401 on /api/auth/me. Re-enable the synthetic account, verify the same old JWT still returns 401, log in again and verify the new JWT returns 200 on /api/auth/me; disable the synthetic account again. OWNER PATCH /api/employees/{uuid}/deactivate should return active false for this separate fixture employee. Do not disable or deactivate the seeded owner. Do not create a real owner or technical ADMIN via these tests.
 
 ## 4. Evidence and cleanup
 
-Record exact commit, actual status codes and redacted response field names, not secrets. Distinguish manual local execution from existing CI evidence. Combined CI run 46304144886 passed 1,205 regression tests and 9 full-context PostgreSQL tests, plus isolated Docker smoke; those counts are not an assertion that every manual row above ran. Additional Member02–06 schema and integration requirements remain in the handover. Swagger UI is not required and is not a public route on this snapshot.
+Record exact commit, actual status codes and redacted response field names, not secrets. Distinguish manual local execution from existing CI evidence. Combined CI run 46353105346 passed 1,206 regression tests and 9 full-context PostgreSQL tests, plus isolated Docker smoke; those counts are not an assertion that every manual row above ran. Additional Member02–06 schema and integration requirements remain in the handover. Swagger UI is not required and is not a public route on this snapshot.
 
 After evidence is captured, run `bash scripts/team-dev.sh down` ONLY for your own disposable fixture, knowing it removes the database and local synthetic keys/credentials. Never point these commands at a hosted database.

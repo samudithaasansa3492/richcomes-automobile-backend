@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Richcomes Member01 — isolated IAM acceptance",
-    "description": "Run full collection in sequence once on fresh disposable team-dev fixture at fixed localhost:18080. Never run against hosted or real data. Snapshot cd0703a9. Expected assertions are not execution evidence.",
+    "description": "Run full collection in sequence once on fresh disposable team-dev fixture at fixed localhost:18080. Never run against hosted or real data. Snapshot e4a63357. Expected assertions are not execution evidence.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -2109,7 +2109,216 @@
           "response": []
         },
         {
-          "name": "47 Deactivate synthetic employee",
+          "name": "47 Reactivate synthetic account",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Enabled\", function () { try { pm.expect(j.enabled).to.eql(true); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/accounts/{{accountId}}/enable"
+          },
+          "response": []
+        },
+        {
+          "name": "48 Old JWT still rejected after reactivation",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 401\", function () { try { pm.response.to.have.status(401); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 401) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 401) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{demoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "49 Fresh login after reactivation",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Bearer JWT / 900 seconds\", function () { try { pm.expect(j.tokenType).to.eql('Bearer'); pm.expect(j.expiresIn).to.eql(900); pm.expect(j.accessToken).to.be.a('string').and.match(/^[^.]+\\.[^.]+\\.[^.]+$/); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (typeof j.accessToken === 'string') pm.variables.set('demoToken', j.accessToken);",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"demo.{{runId}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "50 Fresh JWT authenticates",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Correct principal\", function () { try { pm.expect(j.roles).to.include('CASHIER'); pm.expect(j.accountId).to.be.a('number').and.above(0); pm.expect(j.employeeId).to.match(/^[0-9a-f-]{36}$/i); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "",
+                  "pm.test(\"Account ID matches\", function () { try { pm.expect(String(j.accountId)).to.eql(pm.variables.get('accountId')); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{demoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "51 Disable synthetic account again",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Disabled\", function () { try { pm.expect(j.enabled).to.eql(false); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/accounts/{{accountId}}/disable"
+          },
+          "response": []
+        },
+        {
+          "name": "52 Deactivate synthetic employee",
           "protocolProfileBehavior": {
             "followRedirects": false
           },
@@ -2149,7 +2358,7 @@
           "response": []
         },
         {
-          "name": "48 Inactive employee account cannot enable",
+          "name": "53 Inactive employee account cannot enable",
           "protocolProfileBehavior": {
             "followRedirects": false
           },
@@ -2188,7 +2397,7 @@
           "response": []
         },
         {
-          "name": "49 OWNER still authenticated",
+          "name": "54 OWNER still authenticated",
           "protocolProfileBehavior": {
             "followRedirects": false
           },
