@@ -73,7 +73,11 @@ The test script runs only with CI opt-in; inspects disposable Compose labels, pr
 
 This closes the automated HTTP acceptance evidence for the tested IAM candidate. It does not close all cross-member schema gaps, real customer onboarding/recovery, provider callbacks, full production acceptance or academic rubric requirements. Postman runtime and live lecturer demonstration remain separate.
 
-## Controlled review gate
+## Integration status update — 30 November 2026
+
+Protected main is now `e3aff35f810e0cb188d3e346fcff6336fd4b83cc`. PR #91 (merge `d2b00c2335820476aebde10d7f71ca59edf23d21`), #89 (merge `840e1430c8c954d91fef62b3f7e5324f48b252ca`) and #90 (merge `e3aff35f810e0cb188d3e346fcff6336fd4b83cc`) were separately approved and merged. Main's complete source tree equals the successful combined snapshot `e4a63357c214188d9dad51dc17ea29b4e3d9a3f8`. #91 and #89 post-merge checks passed. #90 [post-merge CI 46378551511](https://github.com/samudithaasansa3492/richcomes-automobile-backend/actions/runs/46378551511) was triggered; completion must be verified separately. PR #85 is documentation review only; #92 remains validation only and must not be merged. No hosted migration or deployment authorization. Member02's published contact-security branch and other modules remain separately pending acceptance. The older evidence below is historical, not the current branch status.
+
+## Historical controlled review gate at HTTP evidence capture
 
 Main at verification: `71d6a4815132ee4d49aa151554fa256d19583e1f`, protected.
 - PR #91: ready for independent review; workflow-only. No human approval recorded.

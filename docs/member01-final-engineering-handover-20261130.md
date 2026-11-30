@@ -6,7 +6,11 @@
 
 This document updates the status in [V31 engineering handover](member01-handover-v31.md) without altering its historical evidence. The assignment rubric has not been independently supplied; lecturer/team acceptance is still required. Do not claim all project functionality or all database mappings have been accepted.
 
-## 1. Member01 deliverables
+## Integration status update — 30 November 2026
+
+Protected main is now `e3aff35f810e0cb188d3e346fcff6336fd4b83cc`. PR #91 (merge `d2b00c2335820476aebde10d7f71ca59edf23d21`), #89 (merge `840e1430c8c954d91fef62b3f7e5324f48b252ca`) and #90 (merge `e3aff35f810e0cb188d3e346fcff6336fd4b83cc`) were separately approved and merged. Main's complete source tree equals the successful combined snapshot `e4a63357c214188d9dad51dc17ea29b4e3d9a3f8`. #91 and #89 post-merge checks passed. #90 [post-merge CI 46378551511](https://github.com/samudithaasansa3492/richcomes-automobile-backend/actions/runs/46378551511) was triggered; completion must be verified separately. PR #85 is documentation review only; #92 remains validation only and must not be merged. No hosted migration or deployment authorization. Member02's published contact-security branch and other modules remain separately pending acceptance. The older evidence below is historical, not the current branch status.
+
+## 1. Historical Member01 deliverables at initial review
 
 | Deliverable | Engineering status | Boundary |
 | --- | --- | --- |
@@ -65,7 +69,7 @@ Member03 reported cloud-working-copy tests; only published commit `43cec34a8a4ec
 
 USER: trusted authenticated AccountPrincipal.accountId(), distinct from employee UUID, never from request DTO. Manual notification/reminder operations use USER attribution, including their downstream calls. SYSTEM: trusted scheduler/reconciliation/provider event after validation, not a fabricated account or current configured OWNER/ADMIN ID. GUEST: explicitly permitted unauthenticated booking or other approved entry point, no invented account ID, minimal non-sensitive correlation. Historical records of uncertain attribution remain explicitly unknown/unclassified; do not infer from current configuration or rewrite historical actor IDs. Agree durable actor-kind/reference rules, account lifecycle/retention and safe report semantics with Member06 before schema work. Preserve security audit separately. Mandatory business mutation and audit join the same transaction; duplicate/no-op requests must not duplicate events. No secrets or unredacted identity/contact information in audit snapshots. Business schedule Asia/Colombo; security time UTC; timestamp migration requires separate review.
 
-## 6. Controlled review sequence — proposed, not executed
+## 6. Historical controlled review sequence — original proposal
 
 1. Independently review #91 and obtain explicit merge authorization; retain both mandatory checks and protection. Recheck CI on exact current base/head before merge.
 2. Independently review #89 and #90; require updated-base CI, preserve the exact tested changes, and obtain explicit approval for each merge. No merging of #92, no force pushes or branch deletions. Stop on any unexpected diff/conflict.
@@ -75,4 +79,4 @@ USER: trusted authenticated AccountPrincipal.accountId(), distinct from employee
 
 Review draft PR #92 as evidence only; close it without merge after reviewed integration acceptance. Prior passing CI on an exact snapshot does not transfer automatically to changed commits. Keep the quarantined project untouched.
 
-**Current disposition:** core Member01 implementation delivered on main; follow-up hardening delivered in separate unmerged PRs with combined isolated acceptance. Engineering handover is ready for review, but external dependency acceptance, authorized merges and production release remain open.
+**Historical disposition at initial review:** core Member01 implementation delivered on main; follow-up hardening delivered in separate unmerged PRs with combined isolated acceptance. Engineering handover is ready for review, but external dependency acceptance, authorized merges and production release remain open.

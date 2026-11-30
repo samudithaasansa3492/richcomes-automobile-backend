@@ -2,6 +2,9 @@
 
 **Scope:** local disposable demonstration of Employee, Account, Role, Permission and JWT behavior. Not a production rollout. [Combined engineering evidence](member01-final-engineering-handover-20261130.md) records the exact accepted CI snapshot; the manual steps below are prepared, not independently executed on the student's computer.
 
+## Current source status
+The pinned combined source tree is now identical to the merged protected main at `e3aff35f810e0cb188d3e346fcff6336fd4b83cc`. The 54-request [independent Python HTTP acceptance](member01-final-http-acceptance-evidence-20261130.md) passed in isolated CI; the manual demo is still unexecuted on the student's computer. Keep the historical exact checkout pin for reproducibility.
+
 ## 1. Safe setup
 
 Use a separate clean checkout of validation branch `validation/member01-post-pr88-combined`, pinned to commit `e4a63357c214188d9dad51dc17ea29b4e3d9a3f8`. Do not merge this branch. Use WSL/Linux with Docker Compose v2, OpenSSL, curl and Python 3. Do not use a real .env, Supabase URL, real credentials or personal data. The existing team-dev script uses a fixed Compose project name per OS user and a fixed local state directory; if another teammate/demo fixture is running under that user, stop and coordinate before starting a new fixture. Never remove somebody else's data.
