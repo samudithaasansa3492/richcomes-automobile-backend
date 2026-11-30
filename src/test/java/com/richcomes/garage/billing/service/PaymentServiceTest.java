@@ -36,7 +36,8 @@ class PaymentServiceTest {
         when(invoice.getId()).thenReturn(10L);
         when(invoice.getStatus()).thenReturn(InvoiceStatus.ISSUED);
         when(invoice.getTotalAmount()).thenReturn(new BigDecimal("100.00"));
-        when(invoices.findById(10L)).thenReturn(Optional.of(invoice));
+        when(invoices.findByIdForUpdate(10L))
+                .thenReturn(Optional.of(invoice));
         when(payments.sumAmountByInvoiceId(10L))
                 .thenReturn(new BigDecimal("40.00"));
 
@@ -69,7 +70,8 @@ class PaymentServiceTest {
         when(invoice.getId()).thenReturn(10L);
         when(invoice.getStatus()).thenReturn(InvoiceStatus.ISSUED);
         when(invoice.getTotalAmount()).thenReturn(new BigDecimal("100.00"));
-        when(invoices.findById(10L)).thenReturn(Optional.of(invoice));
+        when(invoices.findByIdForUpdate(10L))
+                .thenReturn(Optional.of(invoice));
         when(payments.sumAmountByInvoiceId(10L))
                 .thenReturn(new BigDecimal("40.00"));
 
@@ -98,7 +100,8 @@ class PaymentServiceTest {
         Invoice invoice = mock(Invoice.class);
         when(invoice.getStatus()).thenReturn(InvoiceStatus.ISSUED);
         when(invoice.getTotalAmount()).thenReturn(new BigDecimal("100.00"));
-        when(invoices.findById(10L)).thenReturn(Optional.of(invoice));
+        when(invoices.findByIdForUpdate(10L))
+                .thenReturn(Optional.of(invoice));
         when(payments.sumAmountByInvoiceId(10L))
                 .thenReturn(new BigDecimal("90.00"));
 
@@ -145,7 +148,8 @@ class PaymentServiceTest {
         PaymentRepository payments = mock(PaymentRepository.class);
         PaymentService service = new PaymentService(invoices, payments);
 
-        when(invoices.findById(10L)).thenReturn(Optional.empty());
+        when(invoices.findByIdForUpdate(10L))
+                .thenReturn(Optional.empty());
 
         PaymentCreateRequest request = new PaymentCreateRequest();
         request.setAmount(new BigDecimal("25.00"));
@@ -168,7 +172,8 @@ class PaymentServiceTest {
 
         Invoice invoice = mock(Invoice.class);
         when(invoice.getStatus()).thenReturn(InvoiceStatus.CANCELLED);
-        when(invoices.findById(10L)).thenReturn(Optional.of(invoice));
+        when(invoices.findByIdForUpdate(10L))
+                .thenReturn(Optional.of(invoice));
 
         PaymentCreateRequest request = new PaymentCreateRequest();
         request.setAmount(new BigDecimal("25.00"));
@@ -191,7 +196,8 @@ class PaymentServiceTest {
 
         Invoice invoice = mock(Invoice.class);
         when(invoice.getStatus()).thenReturn(InvoiceStatus.DRAFT);
-        when(invoices.findById(10L)).thenReturn(Optional.of(invoice));
+        when(invoices.findByIdForUpdate(10L))
+                .thenReturn(Optional.of(invoice));
 
         PaymentCreateRequest request = new PaymentCreateRequest();
         request.setAmount(new BigDecimal("25.00"));
@@ -236,7 +242,8 @@ class PaymentServiceTest {
         when(invoice.getTotalAmount()).thenReturn(new BigDecimal("100.00"));
         when(invoice.getStatus()).thenReturn(InvoiceStatus.ISSUED);
 
-        when(invoices.findById(10L)).thenReturn(Optional.of(invoice));
+        when(invoices.findById(10L))
+                .thenReturn(Optional.of(invoice));
         when(payments.sumAmountByInvoiceId(10L))
                 .thenReturn(new BigDecimal("40.00"));
 
@@ -270,7 +277,8 @@ class PaymentServiceTest {
         when(invoice.getStatus()).thenReturn(InvoiceStatus.ISSUED);
         when(invoice.getTotalAmount()).thenReturn(new BigDecimal("100.00"));
 
-        when(invoices.findById(10L)).thenReturn(Optional.of(invoice));
+        when(invoices.findByIdForUpdate(10L))
+                .thenReturn(Optional.of(invoice));
         when(payments.existsByInvoice_IdAndReferenceNo(
                 10L,
                 "PAY-001"

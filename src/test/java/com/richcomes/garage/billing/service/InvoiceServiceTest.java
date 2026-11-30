@@ -372,7 +372,8 @@ class InvoiceServiceTest {
                 new BigDecimal("100.00")
         );
 
-        when(invoices.findById(1L)).thenReturn(Optional.of(invoice));
+        when(invoices.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(invoice));
         when(invoiceItems.findByInvoice_IdOrderByIdAsc(1L))
                 .thenReturn(List.of());
         when(invoices.save(invoice)).thenReturn(invoice);
@@ -399,7 +400,8 @@ class InvoiceServiceTest {
 
         Invoice invoice = mock(Invoice.class);
 
-        when(invoices.findById(1L)).thenReturn(Optional.of(invoice));
+        when(invoices.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(invoice));
 
         doThrow(new IllegalStateException(
                 "Only draft invoices can be issued"
@@ -428,7 +430,8 @@ class InvoiceServiceTest {
                 invoiceItems
         );
 
-        when(invoices.findById(1L)).thenReturn(Optional.empty());
+        when(invoices.findByIdForUpdate(1L))
+                .thenReturn(Optional.empty());
 
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
@@ -484,7 +487,8 @@ class InvoiceServiceTest {
                 new BigDecimal("100.00")
         );
 
-        when(invoices.findById(1L)).thenReturn(Optional.of(invoice));
+        when(invoices.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(invoice));
         when(invoices.save(invoice)).thenReturn(invoice);
         when(invoiceItems.findByInvoice_IdOrderByIdAsc(1L))
                 .thenReturn(List.of());
@@ -510,7 +514,8 @@ class InvoiceServiceTest {
         );
 
         Invoice invoice = mock(Invoice.class);
-        when(invoices.findById(1L)).thenReturn(Optional.of(invoice));
+        when(invoices.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(invoice));
 
         doThrow(new IllegalStateException(
                 "Only draft invoices can be cancelled"
@@ -539,7 +544,8 @@ class InvoiceServiceTest {
                 invoiceItems
         );
 
-        when(invoices.findById(1L)).thenReturn(Optional.empty());
+        when(invoices.findByIdForUpdate(1L))
+                .thenReturn(Optional.empty());
 
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
