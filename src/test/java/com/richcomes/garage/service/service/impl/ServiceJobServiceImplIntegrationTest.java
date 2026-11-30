@@ -18,6 +18,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import java.util.UUID;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -62,7 +63,7 @@ class ServiceJobServiceImplIntegrationTest {
         ReflectionTestUtils.setField(completedJob, "jobNo", "JOB-0001");
         ReflectionTestUtils.setField(completedJob, "vehicleId", 10L);
         ReflectionTestUtils.setField(completedJob, "customerId", 1L);
-        ReflectionTestUtils.setField(completedJob, "assignedEmployeeId", 5L);
+        ReflectionTestUtils.setField(completedJob, "assignedEmployeeId",UUID.fromString("550e8400-e29b-41d4-a716-446655440000"));
         ReflectionTestUtils.setField(completedJob, "status", ServiceJob.JobStatus.COMPLETED);
         ReflectionTestUtils.setField(completedJob, "jobDate", LocalDateTime.of(2024, 1, 15, 9, 0));
         ReflectionTestUtils.setField(completedJob, "actualCompletionDate", LocalDateTime.of(2024, 1, 15, 17, 0));
@@ -93,7 +94,7 @@ class ServiceJobServiceImplIntegrationTest {
         JobCompletionRequest request = captor.getValue();
         assertEquals(100L, request.getJobId());
         assertEquals(10L, request.getVehicleId());
-        assertEquals(5L, request.getTechnicianId());
+        assertEquals(UUID.fromString("550e8400-e29b-41d4-a716-446655440000"),request.getTechnicianId());
         assertEquals("Job completed: Oil change and filter replacement", request.getSummary());
         assertEquals(50000, request.getOdometer());
         assertNotNull(request.getServiceDate());

@@ -4,6 +4,7 @@ import com.richcomes.garage.report.enums.ReportPeriod;
 import com.richcomes.garage.report.enums.ReportType;
 
 import java.time.LocalDate;
+import java.util.UUID;
 
 public interface ReportPdfService {
 
@@ -13,7 +14,7 @@ public interface ReportPdfService {
             LocalDate referenceDate,
             LocalDate startDate,
             LocalDate endDate,
-            Long technicianId,
+            UUID technicianId,
             Long actorUserId
     );
 }

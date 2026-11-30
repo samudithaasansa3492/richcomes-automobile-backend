@@ -2,11 +2,29 @@ package com.richcomes.garage.audit.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 
+/**
+ * Internal request DTO for creating audit log records.
+ *
+ * F4 - Cross-member audit logging integration.
+ *
+ * Actor identity must be obtained from a trusted
+ * authentication context or an approved system actor.
+ */
 public class AuditLogCreateRequest {
 
+    // =====================================================
+    // ACTOR INFORMATION
+    // =====================================================
+
     @NotNull(message = "Actor user ID is required")
+    @Positive(message = "Actor user ID must be positive")
     private Long actorUserId;
+
+    // =====================================================
+    // ACTION INFORMATION
+    // =====================================================
 
     @NotBlank(message = "Action code is required")
     private String action;
@@ -15,18 +33,40 @@ public class AuditLogCreateRequest {
     private String entityType;
 
     @NotNull(message = "Entity ID is required")
+    @Positive(message = "Entity ID must be positive")
     private Long entityId;
 
+    // =====================================================
+    // PREVIOUS AND UPDATED VALUES
+    // =====================================================
+
     private String oldValue;
+
     private String newValue;
+
+    // =====================================================
+    // AUDIT DESCRIPTION
+    // =====================================================
 
     @NotBlank(message = "Summary cannot be blank")
     private String summary;
 
+    // =====================================================
+    // REQUEST INFORMATION
+    // =====================================================
+
     private String ipAddress;
+
+    // =====================================================
+    // CONSTRUCTOR
+    // =====================================================
 
     public AuditLogCreateRequest() {
     }
+
+    // =====================================================
+    // GETTERS AND SETTERS
+    // =====================================================
 
     public Long getActorUserId() {
         return actorUserId;
