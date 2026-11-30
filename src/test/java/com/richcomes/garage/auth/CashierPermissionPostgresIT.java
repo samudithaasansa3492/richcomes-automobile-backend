@@ -140,19 +140,39 @@ class CashierPermissionPostgresIT {
         // audited, and re-enable must not resurrect them.
         grants.change(target, allow, owner);
         assertEquals(3, auditCount(target));
+        long beforeSuspension = accounts.findById(target).orElseThrow().getCredentialVersion();
+        // Rolling back suspension must also roll back token invalidation and grant revocation.
+        tx.executeWithoutResult(status -> {
+            staffAccounts.disableAccount(target, fixture.ownerId());
+            status.setRollbackOnly();
+        });
+        assertEquals(beforeSuspension, accounts.findById(target).orElseThrow().getCredentialVersion());
+        assertEquals(Set.of("vehicle:read"), currentDirectCodes(target));
+        assertEquals(3, auditCount(target));
+        mvc.perform(get("/api/v1/vehicles").header("Authorization", cashierBearer))
+                .andExpect(status().isOk());
         staffAccounts.disableAccount(target, fixture.ownerId());
+        assertEquals(beforeSuspension + 1, accounts.findById(target).orElseThrow().getCredentialVersion());
         mvc.perform(get("/api/v1/vehicles").header("Authorization", cashierBearer))
                 .andExpect(status().isUnauthorized());
         assertTrue(currentDirectCodes(target).isEmpty());
         assertEquals(4, auditCount(target));
         staffAccounts.enableAccount(target);
+        mvc.perform(get("/api/auth/me").header("Authorization", cashierBearer))
+                .andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/vehicles").header("Authorization", cashierBearer))
+                .andExpect(status().isUnauthorized());
+        String renewedBearer = "Bearer " + tokenService.issue(target,
+                accounts.findById(target).orElseThrow().getCredentialVersion()).accessToken();
+        mvc.perform(get("/api/auth/me").header("Authorization", renewedBearer))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/vehicles").header("Authorization", renewedBearer))
                 .andExpect(status().isForbidden());
         assertTrue(currentDirectCodes(target).isEmpty());
         assertEquals(4, auditCount(target));
 
         // Simulate a legacy database row predating this conservative policy:
-        // even with an old signed JWT, financial reports must remain forbidden.
+        // even with a newly issued valid JWT, financial reports must remain forbidden.
         var denied = assertThrows(AccountOperationException.class,
                 () -> grants.change(target,
                         new CashierPermissionChangeRequest("report:read", true), owner));
@@ -164,7 +184,7 @@ class CashierPermissionPostgresIT {
         });
         assertEquals(Set.of("report:read"), currentDirectCodes(target));
         mvc.perform(get("/api/v1/reports/financial")
-                .header("Authorization", cashierBearer)).andExpect(status().isForbidden());
+                .header("Authorization", renewedBearer)).andExpect(status().isForbidden());
 
         // Cleanup must persist and audit one revoke without any new grant path.
         assertTrue(grants.change(target,
@@ -247,6 +267,19 @@ class CashierPermissionPostgresIT {
                     .andExpect(status().isUnauthorized());
             assertEquals(1L, accounts.countActiveOwners());
             assertFalse(accounts.findById(target).orElseThrow().isEnabled());
+            mvc.perform(patch("/api/accounts/{id}/enable", target).header("Authorization", ownerBearer))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(true));
+            mvc.perform(get("/api/auth/me").header("Authorization", bearer))
+                    .andExpect(status().isUnauthorized());
+            String newLogin = mvc.perform(post("/api/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON).content(login))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.accessToken").isString())
+                    .andReturn().getResponse().getContentAsString();
+            String newBearer = "Bearer " + JsonPath.<String>read(newLogin, "$.accessToken");
+            mvc.perform(get("/api/auth/me").header("Authorization", newBearer))
+                    .andExpect(status().isOk());
+            mvc.perform(get("/api/accounts").header("Authorization", newBearer))
+                    .andExpect(status().isForbidden());
         } finally {
             // Only this test's synthetic rows in the guarded, throwaway database.
             if (target != null) sql.update("UPDATE garage.user_accounts SET enabled=false WHERE id=?", target);
