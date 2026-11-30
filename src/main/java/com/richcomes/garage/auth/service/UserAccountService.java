@@ -174,6 +174,11 @@ public class UserAccountService {
         // Disabling an account also revokes its direct grants. If re-enabled,
         // the OWNER must explicitly authorize them again.
         revokeAllDelegatedPermissions(account, actorId);
+        // Suspension must permanently invalidate existing bearer sessions.
+        // Re-enabling an account requires a fresh login; repeated disable is idempotent.
+        if (account.isEnabled()) {
+            account.revokeTokens();
+        }
         account.disable();
         return toResponse(accounts.saveAndFlush(account));
     }
