@@ -4,6 +4,7 @@ import com.richcomes.garage.appointment.entity.Appointment;
 import com.richcomes.garage.appointment.enums.AppointmentStatus;
 import com.richcomes.garage.appointment.repository.AppointmentRepository;
 import com.richcomes.garage.appointment.service.AppointmentService;
+import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.history.integration.JobCompletionHistoryAdapter;
 import com.richcomes.garage.history.integration.JobCompletionHistoryAdapter.JobCompletionRequest;
 import com.richcomes.garage.history.service.ServiceHistoryService;
@@ -126,6 +127,87 @@ class ServiceJobServiceImplIntegrationTest {
 
         assertEquals("COMPLETED", result.getStatus());
         verify(appointmentService).completeAppointment(20L, "Keep these notes");
+    }
+
+    @Test
+    void createJob_rejectsPendingAppointment() {
+        ServiceJobDTO request = new ServiceJobDTO();
+        request.setAppointmentId(20L);
+        Appointment appointment = new Appointment();
+        appointment.setStatus(AppointmentStatus.PENDING);
+        when(appointmentRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(appointment));
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class,
+                () -> serviceJobService.createJob(request));
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        verify(repository, never()).save(any(ServiceJob.class));
+    }
+
+    @Test
+    void createJob_preservesWalkInWithoutAnAppointment() {
+        ServiceJobDTO request = new ServiceJobDTO();
+        request.setCustomerId(1L);
+        request.setVehicleId(10L);
+        when(repository.save(any(ServiceJob.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        ServiceJobDTO result = serviceJobService.createJob(request);
+
+        assertNull(result.getAppointmentId());
+        assertEquals(1L, result.getCustomerId());
+        assertEquals(10L, result.getVehicleId());
+        verifyNoInteractions(appointmentRepository, appointmentService);
+    }
+
+    @Test
+    void createJob_rejectsVehicleThatDoesNotMatchAppointment() {
+        ServiceJobDTO request = new ServiceJobDTO();
+        request.setAppointmentId(20L);
+        request.setVehicleId(11L);
+        Appointment appointment = new Appointment();
+        appointment.setStatus(AppointmentStatus.APPROVED);
+        appointment.setVehicle(testVehicle);
+        when(appointmentRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(appointment));
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class,
+                () -> serviceJobService.createJob(request));
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        verify(repository, never()).save(any(ServiceJob.class));
+    }
+
+    @Test
+    void createJob_rejectsCustomerThatDoesNotMatchAppointment() {
+        ServiceJobDTO request = new ServiceJobDTO();
+        request.setAppointmentId(20L);
+        request.setCustomerId(2L);
+        Customer customer = new Customer();
+        ReflectionTestUtils.setField(customer, "id", 1L);
+        Appointment appointment = new Appointment();
+        appointment.setStatus(AppointmentStatus.APPROVED);
+        appointment.setCustomer(customer);
+        when(appointmentRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(appointment));
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class,
+                () -> serviceJobService.createJob(request));
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        verify(repository, never()).save(any(ServiceJob.class));
+    }
+
+    @Test
+    void updateJobStatus_doesNotRepeatCompletionForAlreadyCompletedLinkedJob() {
+        completedJob.setAppointmentId(20L);
+        Appointment appointment = new Appointment();
+        appointment.setStatus(AppointmentStatus.DONE);
+        when(repository.findByIdForUpdate(100L)).thenReturn(Optional.of(completedJob));
+        when(appointmentRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(appointment));
+
+        ServiceJobDTO result = serviceJobService.updateJobStatus(100L, ServiceJob.JobStatus.COMPLETED);
+
+        assertEquals("COMPLETED", result.getStatus());
+        verifyNoInteractions(appointmentService, historyAdapter);
+        verify(repository, never()).save(any(ServiceJob.class));
     }
 
     @Test
