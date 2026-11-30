@@ -4,15 +4,9 @@ on:
   push:
     branches:
       - main
+  # These job names are required by main branch protection.
+  # Run on every PR so docs-only changes cannot leave required checks pending.
   pull_request:
-    paths:
-      - "src/**"
-      - "pom.xml"
-      - ".mvn/**"
-      - "mvnw"
-      - "scripts/**"
-      - "ops/security/**"
-      - ".github/workflows/security-isolated-ci.yml"
   workflow_dispatch:
 
 permissions:
