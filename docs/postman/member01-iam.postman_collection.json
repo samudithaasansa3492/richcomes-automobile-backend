@@ -1,0 +1,2442 @@
+{
+  "info": {
+    "name": "Richcomes Member01 — isolated IAM acceptance",
+    "description": "Run full collection in sequence once on fresh disposable team-dev fixture at fixed localhost:18080. Never run against hosted or real data. Snapshot e4a63357. Expected assertions are not execution evidence.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Postman desktop collection runner only. Never point this collection at hosted data.",
+          "const expected = 'http://127.0.0.1:18080/';",
+          "const url = pm.variables.replaceIn(pm.request.url.toString());",
+          "if (pm.environment.get('local_fixture_confirmed') !== 'YES_DISPOSABLE_ONLY' || !url.startsWith(expected)) {",
+          "    pm.execution.setNextRequest(null);",
+          "    pm.execution.skipRequest();",
+          "    throw new Error('STOP: confirm your own disposable local Docker fixture first.');",
+          "}",
+          "const owner = pm.environment.get('owner_password');",
+          "const cashier = pm.environment.get('cashier_password');",
+          "if (!/^[0-9a-f]{48}$/.test(owner || '') || !/^[0-9a-f]{48}$/.test(cashier || '')) {",
+          "    pm.execution.setNextRequest(null);",
+          "    pm.execution.skipRequest();",
+          "    throw new Error('STOP: use privately generated local seed passwords only.');",
+          "}",
+          "pm.variables.set('ownerPassword', owner);",
+          "pm.variables.set('cashierPassword', cashier);"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "01 Authentication and baseline authorization",
+      "item": [
+        {
+          "name": "01 Readiness / initialize run",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('runId', pm.variables.replaceIn('{{$guid}}').replace(/-/g,'').slice(0,12));",
+                  "pm.variables.set('demoPassword', pm.variables.replaceIn('{{$guid}}').replace(/-/g,'') + pm.variables.replaceIn('{{$guid}}').replace(/-/g,''));",
+                  "for (const k of ['ownerToken','cashierToken','demoToken','ownerId','cashierId','employeeId','accountId','tamperedToken']) pm.variables.set(k,'');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Readiness UP\", function () { try { pm.expect(j.status).to.eql('UP'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/actuator/health/readiness"
+          },
+          "response": []
+        },
+        {
+          "name": "02 OWNER login",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Bearer JWT / 900 seconds\", function () { try { pm.expect(j.tokenType).to.eql('Bearer'); pm.expect(j.expiresIn).to.eql(900); pm.expect(j.accessToken).to.be.a('string').and.match(/^[^.]+\\.[^.]+\\.[^.]+$/); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (typeof j.accessToken === 'string') pm.variables.set('ownerToken', j.accessToken);",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"test.owner\",\n  \"password\": \"{{ownerPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "03 OWNER identity",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Correct principal\", function () { try { pm.expect(j.roles).to.include('OWNER'); pm.expect(j.accountId).to.be.a('number').and.above(0); pm.expect(j.employeeId).to.match(/^[0-9a-f-]{36}$/i); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "pm.variables.set('ownerId', String(j.accountId));",
+                  "pm.test(\"Owner delegation permission\", function () { try { pm.expect(j.permissions).to.include('permission:delegate'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "04 CASHIER login",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Bearer JWT / 900 seconds\", function () { try { pm.expect(j.tokenType).to.eql('Bearer'); pm.expect(j.expiresIn).to.eql(900); pm.expect(j.accessToken).to.be.a('string').and.match(/^[^.]+\\.[^.]+\\.[^.]+$/); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (typeof j.accessToken === 'string') pm.variables.set('cashierToken', j.accessToken);",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"test.cashier\",\n  \"password\": \"{{cashierPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "05 CASHIER identity",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Correct principal\", function () { try { pm.expect(j.roles).to.include('CASHIER'); pm.expect(j.accountId).to.be.a('number').and.above(0); pm.expect(j.employeeId).to.match(/^[0-9a-f-]{36}$/i); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "pm.variables.set('cashierId', String(j.accountId));",
+                  "pm.test(\"Fresh cashier starts without vehicle or employee read\", function () { try { pm.expect(j.permissions).to.not.include('vehicle:read'); pm.expect(j.permissions).not.to.include('employee:read'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cashierToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "06 Invalid password",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 401\", function () { try { pm.response.to.have.status(401); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 401) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 401) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"test.owner\",\n  \"password\": \"not-the-local-fixture-password\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "07 Missing bearer denied",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 401\", function () { try { pm.response.to.have.status(401); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 401) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 401) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "08 Tampered bearer denied",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const t=pm.variables.get('ownerToken').split('.'); t[2]=(t[2][0]==='A'?'B':'A')+t[2].slice(1); pm.variables.set('tamperedToken',t.join('.'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 401\", function () { try { pm.response.to.have.status(401); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 401) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 401) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tamperedToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "09 OWNER employee list",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Employee array\", function () { try { pm.expect(j).to.be.an('array'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/employees"
+          },
+          "response": []
+        },
+        {
+          "name": "10 CASHIER employee list denied",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 403\", function () { try { pm.response.to.have.status(403); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 403) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 403) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cashierToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/employees"
+          },
+          "response": []
+        },
+        {
+          "name": "11 OWNER account page",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Page and safe account metadata\", function () { try { pm.expect(j.content).to.be.an('array'); for(const a of j.content){pm.expect(a).not.to.have.property('password'); pm.expect(a).not.to.have.property('passwordHash');} } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/accounts?page=0&size=20"
+          },
+          "response": []
+        },
+        {
+          "name": "12 CASHIER account list denied",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 403\", function () { try { pm.response.to.have.status(403); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 403) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 403) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cashierToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/accounts"
+          },
+          "response": []
+        },
+        {
+          "name": "13 OWNER self-disable denied",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 403\", function () { try { pm.response.to.have.status(403); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 403) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 403) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/accounts/{{ownerId}}/disable"
+          },
+          "response": []
+        },
+        {
+          "name": "14 OWNER self-role change denied",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 403\", function () { try { pm.response.to.have.status(403); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 403) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 403) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/accounts/{{ownerId}}/roles",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"roleCodes\": [\n    \"CASHIER\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "02 Permissions and integration denials",
+      "item": [
+        {
+          "name": "15 Read direct grants",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Fresh direct grants empty\", function () { try { pm.expect(j.grantedPermissions).to.be.an('array').that.is.empty; } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/accounts/{{cashierId}}/permissions"
+          },
+          "response": []
+        },
+        {
+          "name": "16 Vehicle read before grant denied",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 403\", function () { try { pm.response.to.have.status(403); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 403) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 403) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cashierToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/v1/vehicles"
+          },
+          "response": []
+        },
+        {
+          "name": "17 OWNER grants vehicle:read",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Grant state\", function () { try { pm.expect(j.grantedPermissions).to.include('vehicle:read'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/accounts/{{cashierId}}/permissions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"permissionCode\": \"vehicle:read\",\n  \"enabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "18 Same CASHIER JWT sees grant",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Correct principal\", function () { try { pm.expect(j.roles).to.include('CASHIER'); pm.expect(j.accountId).to.be.a('number').and.above(0); pm.expect(j.employeeId).to.match(/^[0-9a-f-]{36}$/i); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "",
+                  "pm.test(\"Current grant effective\", function () { try { pm.expect(j.permissions).to.include('vehicle:read'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cashierToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "19 CASHIER cannot self-grant",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 403\", function () { try { pm.response.to.have.status(403); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 403) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 403) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cashierToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/accounts/{{cashierId}}/permissions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"permissionCode\": \"vehicle:update\",\n  \"enabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "20 OWNER cannot delegate employee:read",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 400\", function () { try { pm.response.to.have.status(400); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 400) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 400) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/accounts/{{cashierId}}/permissions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"permissionCode\": \"employee:read\",\n  \"enabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "21 OWNER revokes vehicle:read",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Grant state\", function () { try { pm.expect(j.grantedPermissions).to.not.include('vehicle:read'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/accounts/{{cashierId}}/permissions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"permissionCode\": \"vehicle:read\",\n  \"enabled\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "22 Same CASHIER JWT sees revocation",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Correct principal\", function () { try { pm.expect(j.roles).to.include('CASHIER'); pm.expect(j.accountId).to.be.a('number').and.above(0); pm.expect(j.employeeId).to.match(/^[0-9a-f-]{36}$/i); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "",
+                  "pm.test(\"Revoked permission absent\", function () { try { pm.expect(j.permissions).to.not.include('vehicle:read'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cashierToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "23 Vehicle read after revoke denied",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 403\", function () { try { pm.response.to.have.status(403); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 403) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 403) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cashierToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/v1/vehicles"
+          },
+          "response": []
+        },
+        {
+          "name": "24 CASHIER audit access denied",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 403\", function () { try { pm.response.to.have.status(403); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 403) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 403) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cashierToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/v1/audit-logs"
+          },
+          "response": []
+        },
+        {
+          "name": "25 Grant customer registration via dedicated API",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Registration enabled\", function () { try { pm.expect(j.registrationPermitted).to.eql(true); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/accounts/{{cashierId}}/permissions/customer-registration",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "26 Same token sees registration grant",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Correct principal\", function () { try { pm.expect(j.roles).to.include('CASHIER'); pm.expect(j.accountId).to.be.a('number').and.above(0); pm.expect(j.employeeId).to.match(/^[0-9a-f-]{36}$/i); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "",
+                  "pm.test(\"Registration effective\", function () { try { pm.expect(j.permissions).to.include('customer:register'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cashierToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "27 CASHIER cannot activate customer",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 403\", function () { try { pm.response.to.have.status(403); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 403) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 403) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cashierToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/customer-accounts/1/activate"
+          },
+          "response": []
+        },
+        {
+          "name": "28 Revoke customer registration",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Registration disabled\", function () { try { pm.expect(j.registrationPermitted).to.eql(false); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/accounts/{{cashierId}}/permissions/customer-registration",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "29 Same token sees registration revocation",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Correct principal\", function () { try { pm.expect(j.roles).to.include('CASHIER'); pm.expect(j.accountId).to.be.a('number').and.above(0); pm.expect(j.employeeId).to.match(/^[0-9a-f-]{36}$/i); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "",
+                  "pm.test(\"Registration revoked\", function () { try { pm.expect(j.permissions).to.not.include('customer:register'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{cashierToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "30 Staff cannot access customer profile",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 403\", function () { try { pm.response.to.have.status(403); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 403) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 403) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/customer/me"
+          },
+          "response": []
+        },
+        {
+          "name": "31 Pending invoice list remains denied",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 403\", function () { try { pm.response.to.have.status(403); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 403) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 403) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/v1/billing/invoices"
+          },
+          "response": []
+        },
+        {
+          "name": "32 Unknown history route remains denied",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 403\", function () { try { pm.response.to.have.status(403); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 403) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 403) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/v1/history/future-sensitive"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "03 Synthetic employee and account lifecycle",
+      "item": [
+        {
+          "name": "33 Create synthetic employee",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 201\", function () { try { pm.response.to.have.status(201); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 201) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"New employee UUID and active state\", function () { try { pm.expect(j.id).to.match(/^[0-9a-f-]{36}$/i); pm.expect(j.active).to.eql(true); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "pm.variables.set('employeeId',j.id);",
+                  "}",
+                  "if (pm.response.code !== 201) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/employees",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeCode\": \"DEMO-{{runId}}\",\n  \"nic\": \"DEMO-{{runId}}\",\n  \"firstName\": \"Demo\",\n  \"lastName\": \"Cashier\",\n  \"phone\": \"0700000000\",\n  \"position\": \"CASHIER\",\n  \"paymentRate\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "34 Read created employee",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Employee ID matches\", function () { try { pm.expect(j.id).to.eql(pm.variables.get('employeeId')); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/employees/{{employeeId}}"
+          },
+          "response": []
+        },
+        {
+          "name": "35 Reject duplicate employee",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 409\", function () { try { pm.response.to.have.status(409); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 409) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 409) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/employees",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeCode\": \"DEMO-{{runId}}\",\n  \"nic\": \"DEMO-{{runId}}\",\n  \"firstName\": \"Demo\",\n  \"lastName\": \"Cashier\",\n  \"phone\": \"0700000000\",\n  \"position\": \"CASHIER\",\n  \"paymentRate\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "36 Update employee",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Employee updated\", function () { try { pm.expect(j.lastName).to.eql('Updated'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/employees/{{employeeId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeCode\": \"DEMO-{{runId}}\",\n  \"nic\": \"DEMO-{{runId}}\",\n  \"firstName\": \"Demo\",\n  \"lastName\": \"Updated\",\n  \"phone\": \"0700000000\",\n  \"position\": \"CASHIER\",\n  \"paymentRate\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "37 Reject ADMIN assignment",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 400\", function () { try { pm.response.to.have.status(400); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 400) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 400) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeId\": \"{{employeeId}}\",\n  \"username\": \"demo.{{runId}}\",\n  \"password\": \"{{demoPassword}}\",\n  \"roleCodes\": [\n    \"ADMIN\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "38 Create disabled account",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 201\", function () { try { pm.response.to.have.status(201); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 201) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"New disabled cashier\", function () { try { pm.expect(j.id).to.be.a('number').and.above(0); pm.expect(j.enabled).to.eql(false); pm.expect(j.roleCodes).to.eql(['CASHIER']); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "pm.test(\"No credential fields\", function () { try { pm.expect(j).not.to.have.property('password'); pm.expect(j).not.to.have.property('passwordHash'); pm.expect(j).not.to.have.property('accessToken'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "pm.variables.set('accountId',String(j.id));",
+                  "}",
+                  "if (pm.response.code !== 201) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeId\": \"{{employeeId}}\",\n  \"username\": \"demo.{{runId}}\",\n  \"password\": \"{{demoPassword}}\",\n  \"roleCodes\": [\n    \"CASHIER\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "39 Get account metadata",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"No credential fields\", function () { try { pm.expect(j).not.to.have.property('password'); pm.expect(j).not.to.have.property('passwordHash'); pm.expect(j).not.to.have.property('accessToken'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/accounts/{{accountId}}"
+          },
+          "response": []
+        },
+        {
+          "name": "40 Disabled account login denied",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 401\", function () { try { pm.response.to.have.status(401); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 401) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 401) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"demo.{{runId}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "41 Replace role set (CASHIER only)",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Role set correct\", function () { try { pm.expect(j.roleCodes).to.eql(['CASHIER']); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/accounts/{{accountId}}/roles",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"roleCodes\": [\n    \"CASHIER\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "42 Enable synthetic account",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Enabled\", function () { try { pm.expect(j.enabled).to.eql(true); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/accounts/{{accountId}}/enable"
+          },
+          "response": []
+        },
+        {
+          "name": "43 New account login",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Bearer JWT / 900 seconds\", function () { try { pm.expect(j.tokenType).to.eql('Bearer'); pm.expect(j.expiresIn).to.eql(900); pm.expect(j.accessToken).to.be.a('string').and.match(/^[^.]+\\.[^.]+\\.[^.]+$/); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (typeof j.accessToken === 'string') pm.variables.set('demoToken', j.accessToken);",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"demo.{{runId}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "44 Verify synthetic CASHIER identity",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Correct principal\", function () { try { pm.expect(j.roles).to.include('CASHIER'); pm.expect(j.accountId).to.be.a('number').and.above(0); pm.expect(j.employeeId).to.match(/^[0-9a-f-]{36}$/i); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "",
+                  "pm.test(\"Account ID matches\", function () { try { pm.expect(String(j.accountId)).to.eql(pm.variables.get('accountId')); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{demoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "45 Disable synthetic account",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Disabled\", function () { try { pm.expect(j.enabled).to.eql(false); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/accounts/{{accountId}}/disable"
+          },
+          "response": []
+        },
+        {
+          "name": "46 Earlier JWT rejected after disable",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 401\", function () { try { pm.response.to.have.status(401); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 401) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 401) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{demoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "47 Reactivate synthetic account",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Enabled\", function () { try { pm.expect(j.enabled).to.eql(true); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/accounts/{{accountId}}/enable"
+          },
+          "response": []
+        },
+        {
+          "name": "48 Old JWT still rejected after reactivation",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 401\", function () { try { pm.response.to.have.status(401); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 401) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 401) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{demoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "49 Fresh login after reactivation",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Bearer JWT / 900 seconds\", function () { try { pm.expect(j.tokenType).to.eql('Bearer'); pm.expect(j.expiresIn).to.eql(900); pm.expect(j.accessToken).to.be.a('string').and.match(/^[^.]+\\.[^.]+\\.[^.]+$/); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (typeof j.accessToken === 'string') pm.variables.set('demoToken', j.accessToken);",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "http://127.0.0.1:18080/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"demo.{{runId}}\",\n  \"password\": \"{{demoPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "50 Fresh JWT authenticates",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Correct principal\", function () { try { pm.expect(j.roles).to.include('CASHIER'); pm.expect(j.accountId).to.be.a('number').and.above(0); pm.expect(j.employeeId).to.match(/^[0-9a-f-]{36}$/i); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "",
+                  "pm.test(\"Account ID matches\", function () { try { pm.expect(String(j.accountId)).to.eql(pm.variables.get('accountId')); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{demoToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        },
+        {
+          "name": "51 Disable synthetic account again",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Disabled\", function () { try { pm.expect(j.enabled).to.eql(false); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/accounts/{{accountId}}/disable"
+          },
+          "response": []
+        },
+        {
+          "name": "52 Deactivate synthetic employee",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Employee inactive\", function () { try { pm.expect(j.active).to.eql(false); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/employees/{{employeeId}}/deactivate"
+          },
+          "response": []
+        },
+        {
+          "name": "53 Inactive employee account cannot enable",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 409\", function () { try { pm.response.to.have.status(409); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 409) {",
+                  "",
+                  "}",
+                  "if (pm.response.code !== 409) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/accounts/{{accountId}}/enable"
+          },
+          "response": []
+        },
+        {
+          "name": "54 OWNER still authenticated",
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try {",
+                  "pm.test(\"HTTP 200\", function () { try { pm.response.to.have.status(200); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "if (pm.response.code === 200) {",
+                  "const j = pm.response.json();",
+                  "pm.test(\"Owner preserved\", function () { try { pm.expect(String(j.accountId)).to.eql(pm.variables.get('ownerId')); pm.expect(j.roles).to.include('OWNER'); } catch (err) { pm.execution.setNextRequest(null); throw err; } });",
+                  "}",
+                  "if (pm.response.code !== 200) { pm.execution.setNextRequest(null); }",
+                  "} catch (e) { pm.execution.setNextRequest(null); throw e; }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": "http://127.0.0.1:18080/api/auth/me"
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
