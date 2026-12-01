@@ -14,6 +14,7 @@ import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
 
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -21,11 +22,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.util.Optional;
 import java.util.Set;
 
@@ -180,6 +183,9 @@ class CustomerValidationTest {
 
         verify(customerRepository, never())
                 .save(any(Customer.class));
+
+        verify(customerRepository, never())
+                .saveAndFlush(any(Customer.class));
     }
 
     @Test
@@ -197,6 +203,9 @@ class CustomerValidationTest {
 
         verify(customerRepository, never())
                 .save(any(Customer.class));
+
+        verify(customerRepository, never())
+                .saveAndFlush(any(Customer.class));
     }
 
     @Test
@@ -209,7 +218,7 @@ class CustomerValidationTest {
         request.setOfficeNumber("");
         request.setEmail("");
 
-        when(customerRepository.save(any(Customer.class)))
+        when(customerRepository.saveAndFlush(any(Customer.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
         var response = customerService.createCustomer(request);
@@ -230,7 +239,7 @@ class CustomerValidationTest {
         CustomerCreateRequest request = validPersonalRequest();
         request.setCustomerType(CustomerType.COMPANY);
 
-        when(customerRepository.save(any(Customer.class)))
+        when(customerRepository.saveAndFlush(any(Customer.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
         var response = customerService.createCustomer(request);
@@ -244,6 +253,114 @@ class CustomerValidationTest {
 
         verify(customerRepository, never())
                 .existsByNic(any());
+    }
+
+    @Test
+    void companyCustomerCanBeCreatedWithoutNic() {
+
+        CustomerCreateRequest request = validPersonalRequest();
+
+        request.setCustomerType(CustomerType.COMPANY);
+        request.setNic(null);
+
+        assertTrue(validator.validate(request).isEmpty());
+
+        when(customerRepository.saveAndFlush(any(Customer.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = customerService.createCustomer(request);
+
+        assertEquals(
+                CustomerType.COMPANY,
+                response.getCustomerType()
+        );
+
+        assertNull(response.getNic());
+        assertEquals(CustomerStatus.ACTIVE, response.getStatus());
+
+        verify(customerRepository, never())
+                .existsByNic(any());
+
+        verify(customerRepository)
+                .saveAndFlush(any(Customer.class));
+    }
+
+    @Test
+    void returnsConflictWhenDatabaseRejectsDuplicateNic() {
+
+        CustomerCreateRequest request = validPersonalRequest();
+
+        when(customerRepository.existsByNic("123456789V"))
+                .thenReturn(false);
+
+        ConstraintViolationException cause =
+                new ConstraintViolationException(
+                        "Duplicate NIC",
+                        new SQLException(
+                                "Unique violation",
+                                "23505"
+                        ),
+                        "customers_nic_key"
+                );
+
+        when(customerRepository.saveAndFlush(any(Customer.class)))
+                .thenThrow(
+                        new DataIntegrityViolationException(
+                                "Database constraint violation",
+                                cause
+                        )
+                );
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> customerService.createCustomer(request)
+        );
+
+        assertEquals(
+                HttpStatus.CONFLICT,
+                exception.getStatusCode()
+        );
+
+        verify(customerRepository)
+                .existsByNic("123456789V");
+
+        verify(customerRepository)
+                .saveAndFlush(any(Customer.class));
+    }
+
+    @Test
+    void propagatesUnrelatedDatabaseConstraintViolation() {
+
+        CustomerCreateRequest request = validPersonalRequest();
+
+        when(customerRepository.existsByNic("123456789V"))
+                .thenReturn(false);
+
+        ConstraintViolationException cause =
+                new ConstraintViolationException(
+                        "Check constraint violation",
+                        new SQLException(
+                                "Check violation",
+                                "23514"
+                        ),
+                        "chk_customer_mobile_format"
+                );
+
+        DataIntegrityViolationException databaseException =
+                new DataIntegrityViolationException(
+                        "Database constraint violation",
+                        cause
+                );
+
+        when(customerRepository.saveAndFlush(any(Customer.class)))
+                .thenThrow(databaseException);
+
+        DataIntegrityViolationException exception = assertThrows(
+                DataIntegrityViolationException.class,
+                () -> customerService.createCustomer(request)
+        );
+
+        assertSame(databaseException, exception);
     }
 
     @Test

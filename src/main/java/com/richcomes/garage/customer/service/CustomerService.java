@@ -10,7 +10,10 @@ import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.customer.enums.CustomerStatus;
 import com.richcomes.garage.customer.enums.CustomerType;
 import com.richcomes.garage.customer.repository.CustomerRepository;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.hibernate.exception.ConstraintViolationException;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -86,9 +89,23 @@ public class CustomerService {
             customer.setNic(null);
         }
 
-        Customer savedCustomer = customerRepository.save(customer);
+        try {
+                Customer savedCustomer =
+                        customerRepository.saveAndFlush(customer);
 
-        return mapToResponse(savedCustomer);
+                return mapToResponse(savedCustomer);
+
+            } catch (DataIntegrityViolationException exception) {
+
+                if (isDuplicateNicViolation(exception)) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Customer with this NIC already exists"
+                    );
+                }
+
+                throw exception;
+            }
     }
 
     @Transactional(readOnly = true)
@@ -355,6 +372,26 @@ public class CustomerService {
         }
 
         return value.trim();
+    }
+
+    private boolean isDuplicateNicViolation(Throwable exception) {
+
+        Throwable current = exception;
+
+        while (current != null) {
+
+            if (current instanceof ConstraintViolationException violation) {
+
+                return "23505".equals(violation.getSQLState())
+                        && "customers_nic_key".equalsIgnoreCase(
+                                violation.getConstraintName()
+                        );
+            }
+
+            current = current.getCause();
+        }
+
+        return false;
     }
 
     // Match Member 01's email normalization policy.
