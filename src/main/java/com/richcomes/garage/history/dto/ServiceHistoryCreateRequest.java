@@ -1,16 +1,23 @@
 package com.richcomes.garage.history.dto;
 
-//import jakarta.persistence.Entity;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+
 import java.math.BigDecimal;
 import java.time.LocalDate;
-
+import java.util.UUID;
 
 public class ServiceHistoryCreateRequest {
+
+    // =====================================================
+    // VEHICLE AND JOB INFORMATION
+    // =====================================================
 
     @NotNull(message = "Vehicle ID is required")
     @Positive(message = "Vehicle ID must be positive")
@@ -20,31 +27,80 @@ public class ServiceHistoryCreateRequest {
     @Positive(message = "Job ID must be positive")
     private Long jobId;
 
+    // =====================================================
+    // SERVICE INFORMATION
+    // =====================================================
+
     @NotNull(message = "Service date is required")
     private LocalDate serviceDate;
 
     @NotNull(message = "Odometer reading is required")
-    @Min(value = 0, message = "Odometer cannot be negative")
+    @Min(
+            value = 0,
+            message = "Odometer cannot be negative"
+    )
     private Integer odometer;
 
     @NotBlank(message = "Service summary cannot be blank")
     private String summary;
 
+    // =====================================================
+    // TECHNICIAN INFORMATION
+    // =====================================================
+
     @NotNull(message = "Technician ID is required")
-    @Positive(message = "Technician ID must be positive")
-    private Long technicianId;
+    private UUID technicianId;
+
+    // =====================================================
+    // BILLING INFORMATION
+    // =====================================================
 
     @Positive(message = "Invoice ID must be positive")
     private Long invoiceId;
 
     @NotNull(message = "Total cost is required")
-    @DecimalMin(value = "0.0", inclusive = true, message = "Total cost cannot be negative")
+    @DecimalMin(
+            value = "0.0",
+            inclusive = true,
+            message = "Total cost cannot be negative"
+    )
     private BigDecimal totalCost;
+
+    // =====================================================
+    // SERVICE REMINDER INFORMATION
+    // =====================================================
 
     private LocalDate nextServiceDate;
 
+    // =====================================================
+    // CONSTRUCTOR
+    // =====================================================
+
     public ServiceHistoryCreateRequest() {
     }
+
+    // =====================================================
+    // CROSS-FIELD DATE VALIDATION
+    // =====================================================
+
+    @JsonIgnore
+    @AssertTrue(
+            message = "Next service date must be after the service date"
+    )
+    public boolean isNextServiceDateValid() {
+
+        if (nextServiceDate == null ||
+                serviceDate == null) {
+
+            return true;
+        }
+
+        return nextServiceDate.isAfter(serviceDate);
+    }
+
+    // =====================================================
+    // GETTERS AND SETTERS
+    // =====================================================
 
     public Long getVehicleId() {
         return vehicleId;
@@ -86,11 +142,11 @@ public class ServiceHistoryCreateRequest {
         this.summary = summary;
     }
 
-    public Long getTechnicianId() {
+    public UUID getTechnicianId() {
         return technicianId;
     }
 
-    public void setTechnicianId(Long technicianId) {
+    public void setTechnicianId(UUID technicianId) {
         this.technicianId = technicianId;
     }
 

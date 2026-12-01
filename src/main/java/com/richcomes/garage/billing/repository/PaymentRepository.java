@@ -6,11 +6,15 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 
-public interface PaymentRepository extends JpaRepository<Payment, Long> {
+public interface PaymentRepository
+        extends JpaRepository<Payment, Long> {
 
-    List<Payment> findByInvoice_IdOrderByPaymentDateAscIdAsc(Long invoiceId);
+    List<Payment> findByInvoice_IdOrderByPaymentDateAscIdAsc(
+            Long invoiceId
+    );
 
     @Query("""
             SELECT COALESCE(SUM(payment.amount), 0)
@@ -24,5 +28,36 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     boolean existsByInvoice_IdAndReferenceNo(
             Long invoiceId,
             String referenceNo
+    );
+
+    @Query("""
+            SELECT COALESCE(SUM(payment.amount), 0)
+            FROM Payment payment
+            WHERE payment.paymentDate >= :startInclusive
+              AND payment.paymentDate < :endExclusive
+            """)
+    BigDecimal sumPaymentsForPeriod(
+            @Param("startInclusive")
+            LocalDateTime startInclusive,
+
+            @Param("endExclusive")
+            LocalDateTime endExclusive
+    );
+
+    @Query("""
+            SELECT payment.paymentMethod,
+                   COUNT(payment),
+                   SUM(payment.amount)
+            FROM Payment payment
+            WHERE payment.paymentDate >= :startInclusive
+              AND payment.paymentDate < :endExclusive
+            GROUP BY payment.paymentMethod
+            """)
+    List<Object[]> summarizePaymentsByMethod(
+            @Param("startInclusive")
+            LocalDateTime startInclusive,
+
+            @Param("endExclusive")
+            LocalDateTime endExclusive
     );
 }

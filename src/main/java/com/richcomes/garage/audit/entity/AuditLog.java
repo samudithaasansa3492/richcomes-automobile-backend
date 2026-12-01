@@ -1,62 +1,163 @@
 package com.richcomes.garage.audit.entity;
 
 import jakarta.persistence.*;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+
 import java.time.LocalDateTime;
 
 /**
- * AuditLog
- * PDF Model 30: Stores security and important business action history.
- * 
- * Main functions:
- * - Record who changed data
- * - Record action and entity
- * - Store old/new values
+ * F4 - Cross-member Audit Logging Integration.
+ *
+ * Stores security and important business action history.
+ *
+ * Responsibilities:
+ * - Record the responsible actor
+ * - Record actions and affected entities
+ * - Store previous and updated values
  * - Support investigations and accountability
+ *
+ * Audit records are intended to be append-only.
  */
 @Entity
 @Table(name = "audit_logs", schema = "garage")
 public class AuditLog {
 
+    // =====================================================
+    // PRIMARY KEY
+    // =====================================================
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "actor_user_id", nullable = false)
+    // =====================================================
+    // ACTOR INFORMATION
+    // =====================================================
+
+    @NotNull
+    @Positive
+    @Column(
+            name = "actor_user_id",
+            nullable = false,
+            updatable = false
+    )
     private Long actorUserId;
 
-    @Column(nullable = false, length = 80)
+    // =====================================================
+    // ACTION INFORMATION
+    // =====================================================
+
+    @NotBlank
+    @Size(max = 80)
+    @Column(
+            nullable = false,
+            length = 80,
+            updatable = false
+    )
     private String action;
 
-    @Column(name = "entity_type", nullable = false, length = 80)
+    // =====================================================
+    // ENTITY INFORMATION
+    // =====================================================
+
+    @NotBlank
+    @Size(max = 80)
+    @Column(
+            name = "entity_type",
+            nullable = false,
+            length = 80,
+            updatable = false
+    )
     private String entityType;
 
-    @Column(name = "entity_id", nullable = false)
+    @NotNull
+    @Positive
+    @Column(
+            name = "entity_id",
+            nullable = false,
+            updatable = false
+    )
     private Long entityId;
 
-    @Column(name = "old_value", columnDefinition = "TEXT")
+    // =====================================================
+    // AUDIT SNAPSHOTS
+    // =====================================================
+
+    @Column(
+            name = "old_value",
+            columnDefinition = "TEXT",
+            updatable = false
+    )
     private String oldValue;
 
-    @Column(name = "new_value", columnDefinition = "TEXT")
+    @Column(
+            name = "new_value",
+            columnDefinition = "TEXT",
+            updatable = false
+    )
     private String newValue;
 
-    @Column(columnDefinition = "TEXT", nullable = false)
+    // =====================================================
+    // AUDIT DESCRIPTION
+    // =====================================================
+
+    @NotBlank
+    @Column(
+            columnDefinition = "TEXT",
+            nullable = false,
+            updatable = false
+    )
     private String summary;
 
-    @Column(nullable = false)
+    // =====================================================
+    // EVENT TIMESTAMP
+    // =====================================================
+
+    @Column(
+            nullable = false,
+            updatable = false
+    )
     private LocalDateTime timestamp;
 
-    @Column(name = "ip_address", length = 50)
+    // =====================================================
+    // REQUEST NETWORK INFORMATION
+    // =====================================================
+
+    @Size(max = 50)
+    @Column(
+            name = "ip_address",
+            length = 50,
+            updatable = false
+    )
     private String ipAddress;
+
+    // =====================================================
+    // CONSTRUCTOR
+    // =====================================================
 
     public AuditLog() {
     }
 
+    // =====================================================
+    // ENTITY LIFECYCLE
+    // =====================================================
+
     @PrePersist
     protected void onCreate() {
+
         if (this.timestamp == null) {
+
             this.timestamp = LocalDateTime.now();
         }
     }
+
+    // =====================================================
+    // GETTERS AND SETTERS
+    // =====================================================
 
     public Long getId() {
         return id;
