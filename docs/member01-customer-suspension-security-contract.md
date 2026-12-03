@@ -1,0 +1,18 @@
+# Customer suspension security — Member01 internal integration proposal
+
+Pinned base: e3aff35f810e0cb188d3e346fcff6336fd4b83cc. This candidate adds an internal authentication helper and focused mock/signed-JWT tests only. No customer controller, CustomerService, existing SecurityFlowTest, Flyway, workflow or hosted changes.
+
+## Member02 invocation
+Use the authenticated OWNER AccountPrincipal from the security context. In the existing READ_COMMITTED customer status transaction, acquire the customer write lock before reading status; on ACTIVE -> SUSPENDED call CustomerSuspensionSecurityService.revokeForCustomerSuspension(lockedCustomer, actor) exactly once BEFORE setting status, then persist the SUSPENDED status and required customer-level business audit in the same transaction. A repeat after committed suspension is a no-op. A customer without an account still needs the business status audit. Never expose an internal helper as a public route, pass a request-body actor, catch a required exception, or use REQUIRES_NEW. The helper requires a clean account state before acquiring its lock and refreshing it. Do not combine pending account edits with the helper without revisiting refresh ordering.
+
+The helper uses existing credential_version, account lock, recovery challenge deletion and security_audit_events (UTC clock). Password, proof, enabled flag, recovery email/throttle and grants remain unchanged; customer contact verification/consent are not altered by the helper. No automatic re-enablement or restoration of challenges on reactivation. The JWT converter already rejects old credential versions, so no token format change is required.
+
+## Blocking legacy and race questions
+An account suspended BEFORE adoption of the new contract might not have had its credential version incremented. Do not enable a legacy reactivation path on the assumption that its tokens were revoked. Propose a fail-closed legacy handling strategy (e.g. a reviewed revocation on every genuine SUSPENDED -> ACTIVE transition, including challenge invalidation and audit, or a verified legacy reconciliation). This is not implemented here. Member01/02 must agree before final release.
+
+Account-side recovery/invitation paths lock the account and may read customer status; verify no reverse customer write lock dependency. A login already in progress may issue a stale-version token, but it must not authenticate after committed revocation. Requests already authorized before suspension may finish; do not claim this helper cancels in-flight business operations. Verify races for login, challenge issue/redeem, contact change, onboarding and activation with actual PostgreSQL. No outbound delivery during testing.
+
+## Acceptance evidence
+Focused tests use mocked repositories/EntityManager and real RSA JWT encoding/decoding/converter for the token case; they simulate the caller's status transition, do not execute CustomerService or demonstrate database rollback. CI required on the exact candidate. Member02 must verify real signed HTTP login/me, suspension/reactivation with old and fresh tokens, no-account and disabled/incomplete accounts, both race orderings, single audit/event on repeat, persisted version/challenges/status rollback when mandatory audit fails, no shared database connection. Prove MANDATORY transaction enforcement at runtime. Existing authorized Member02 local candidate remains pinned and must not be updated without renewed authorization; coordinate this separate candidate before any integration or merge.
+
+No schema migration is required for the proposed helper. No shared access, official migration allocation, merge or deployment authorized.
