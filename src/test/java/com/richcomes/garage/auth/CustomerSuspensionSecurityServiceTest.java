@@ -206,4 +206,118 @@ class CustomerSuspensionSecurityServiceTest {
                 .getAnnotation(Transactional.class);
         assertEquals(Propagation.MANDATORY, annotation.propagation());
     }
+
+    @Test void legacySuspensionCannotResurrectSignedJwtAfterReactivation() throws Exception {
+        linked();
+        when(accounts.findOneById(42L)).thenReturn(Optional.of(account));
+        var config = new JwtConfig();
+        var keys = JwtTokenTest.newKeys();
+        var settings = new JwtSettings("https://test.invalid", "richcomes-api", null, null);
+        var decoder = config.jwtDecoder(keys, settings, clock);
+        var issuer = new AccessTokenService(config.jwtEncoder(keys), settings, clock);
+        var converter = new AccountJwtAuthenticationConverter(accounts);
+        long before = account.getCredentialVersion();
+        var old = decoder.decode(issuer.issue(42L, before).accessToken());
+        assertTrue(converter.convert(old).isAuthenticated());
+        customer.setStatus(CustomerStatus.SUSPENDED); // legacy transition without version bump
+        assertEquals(before, account.getCredentialVersion());
+        assertThrows(OAuth2AuthenticationException.class, () -> converter.convert(old));
+        service.revokeForCustomerReactivation(customer, owner);
+        assertEquals(CustomerStatus.SUSPENDED, customer.getStatus());
+        assertEquals(before + 1, account.getCredentialVersion());
+        customer.setStatus(CustomerStatus.ACTIVE);
+        assertThrows(OAuth2AuthenticationException.class, () -> converter.convert(old));
+        assertTrue(converter.convert(decoder.decode(
+                issuer.issue(42L, account.getCredentialVersion()).accessToken())).isAuthenticated());
+        var order = inOrder(accounts, manager, challenges, audit);
+        order.verify(accounts).lockByCustomerId(7L);
+        order.verify(manager).refresh(account, LockModeType.PESSIMISTIC_WRITE);
+        order.verify(accounts).saveAndFlush(account);
+        order.verify(challenges).deleteByAccountId(42L);
+        order.verify(challenges).flush();
+        order.verify(audit).saveAndFlush(argThat(event ->
+                Long.valueOf(51L).equals(ReflectionTestUtils.getField(event, "actorId"))
+                && Long.valueOf(42L).equals(ReflectionTestUtils.getField(event, "targetId"))
+                && "CUSTOMER_REACTIVATION_TOKENS_REVOKED".equals(
+                        ReflectionTestUtils.getField(event, "eventCode"))));
+    }
+
+    @Test void realStatusCycleRevokesTwiceButCommittedRepeatsAreNoOps() {
+        linked();
+        long before = account.getCredentialVersion();
+        service.revokeForCustomerSuspension(customer, owner);
+        customer.setStatus(CustomerStatus.SUSPENDED);
+        service.revokeForCustomerSuspension(customer, owner);
+        service.revokeForCustomerReactivation(customer, owner);
+        customer.setStatus(CustomerStatus.ACTIVE);
+        service.revokeForCustomerReactivation(customer, owner);
+        assertEquals(before + 2, account.getCredentialVersion());
+        verify(accounts, times(2)).saveAndFlush(account);
+        verify(challenges, times(2)).deleteByAccountId(42L);
+        verify(audit, times(2)).saveAndFlush(any(SecurityAuditEvent.class));
+    }
+
+    @Test void alreadyActiveReactivationIsNoOp() {
+        locked();
+        long before = account.getCredentialVersion();
+        service.revokeForCustomerReactivation(customer, owner);
+        assertEquals(before, account.getCredentialVersion());
+        verifyNoInteractions(accounts, challenges, audit);
+    }
+
+    @Test void reactivationWithoutAccountDoesNotCreateAuthenticationState() {
+        locked();
+        customer.setStatus(CustomerStatus.SUSPENDED);
+        when(accounts.lockByCustomerId(7L)).thenReturn(Optional.empty());
+        service.revokeForCustomerReactivation(customer, owner);
+        verify(accounts, never()).saveAndFlush(any());
+        verifyNoInteractions(challenges, audit);
+        assertEquals(CustomerStatus.SUSPENDED, customer.getStatus());
+    }
+
+    @Test void reactivationPreservesDisabledAndIncompleteAccount() {
+        linked();
+        customer.setStatus(CustomerStatus.SUSPENDED);
+        account.invalidateCustomerIdentityForEmailChange("unusable-placeholder");
+        long before = account.getCredentialVersion();
+        service.revokeForCustomerReactivation(customer, owner);
+        assertFalse(account.isEnabled());
+        assertFalse(account.hasCustomerVerifiedIdentity());
+        assertFalse(account.hasCustomerChosenPassword());
+        assertEquals(before + 1, account.getCredentialVersion());
+    }
+
+    @Test void reactivationRejectsUnauthorizedActorAndUnlockedCustomer() {
+        customer.setStatus(CustomerStatus.SUSPENDED);
+        assertThrows(AccessDeniedException.class,
+                () -> service.revokeForCustomerReactivation(customer, null));
+        var cashier = new AccountPrincipal(52L, null, "cashier.one",
+                Set.of("CASHIER"), Set.of("customer:manage"));
+        assertThrows(AccessDeniedException.class,
+                () -> service.revokeForCustomerReactivation(customer, cashier));
+        verifyNoInteractions(accounts, challenges, audit, manager);
+        when(manager.contains(customer)).thenReturn(true);
+        when(manager.getLockMode(customer)).thenReturn(LockModeType.NONE);
+        assertThrows(IllegalStateException.class,
+                () -> service.revokeForCustomerReactivation(customer, owner));
+        verifyNoInteractions(accounts, challenges, audit);
+    }
+
+    @Test void reactivationAuditFailurePropagatesAndStatusIsNotChangedByHelper() {
+        linked();
+        customer.setStatus(CustomerStatus.SUSPENDED);
+        when(audit.saveAndFlush(any(SecurityAuditEvent.class)))
+                .thenThrow(new IllegalStateException("synthetic failure"));
+        assertThrows(IllegalStateException.class,
+                () -> service.revokeForCustomerReactivation(customer, owner));
+        assertEquals(CustomerStatus.SUSPENDED, customer.getStatus());
+        // This is not database rollback evidence.
+    }
+
+    @Test void reactivationRequiresExistingTransaction() throws Exception {
+        var annotation = CustomerSuspensionSecurityService.class
+                .getMethod("revokeForCustomerReactivation", Customer.class, AccountPrincipal.class)
+                .getAnnotation(Transactional.class);
+        assertEquals(Propagation.MANDATORY, annotation.propagation());
+    }
 }
