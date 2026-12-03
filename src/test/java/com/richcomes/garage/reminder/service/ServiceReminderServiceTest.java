@@ -1,6 +1,8 @@
 package com.richcomes.garage.reminder.service;
 
 import com.richcomes.garage.audit.service.AuditLogService;
+import com.richcomes.garage.audit.service.SystemAuditActor;
+import com.richcomes.garage.history.service.VehicleCustomerResolver;
 import com.richcomes.garage.history.entity.ServiceHistory;
 import com.richcomes.garage.history.repository.ServiceHistoryRepository;
 import com.richcomes.garage.notification.service.NotificationService;
@@ -51,22 +53,33 @@ class ServiceReminderServiceTest {
     @Mock
     private AuditLogService auditLogService;
 
+    @Mock
+    private SystemAuditActor systemAuditActor;
+
+    @Mock
+    private VehicleCustomerResolver vehicleCustomerResolver;
+
     @InjectMocks
     private ServiceReminderService reminderService;
 
     private ServiceReminderCreateRequest validCreateRequest;
     private ServiceReminder savedReminder;
     private ServiceHistory sampleHistory;
-    private ZoneId businessZone = ZoneId.of("Asia/Colombo");
+    private final ZoneId businessZone = ZoneId.of("Asia/Colombo");
+    private LocalDate today;
 
     @BeforeEach
     void setUp() {
+        today = LocalDate.now(businessZone);
+        // Defaults are optional because validation may stop before reaching them.
+        lenient().when(systemAuditActor.getId()).thenReturn(99L);
+        lenient().when(vehicleCustomerResolver.resolveCustomerId(anyLong())).thenReturn(1L);
         validCreateRequest = new ServiceReminderCreateRequest();
         validCreateRequest.setVehicleId(10L);
         validCreateRequest.setCustomerId(1L);
         validCreateRequest.setServiceHistoryId(100L);
-        validCreateRequest.setNextServiceDate(LocalDate.of(2024, 7, 15));
-        validCreateRequest.setReminderDate(LocalDate.of(2024, 7, 8)); // 7 days before
+        validCreateRequest.setNextServiceDate(today.plusDays(30));
+        validCreateRequest.setReminderDate(today.plusDays(23)); // 7 days before
         validCreateRequest.setMessage("Your service is due soon");
         validCreateRequest.setAiSuggestedDate(null);
 
@@ -88,7 +101,7 @@ class ServiceReminderServiceTest {
             serviceDateField.set(sampleHistory, LocalDate.of(2024, 1, 15));
             java.lang.reflect.Field nextServiceDateField = ServiceHistory.class.getDeclaredField("nextServiceDate");
             nextServiceDateField.setAccessible(true);
-            nextServiceDateField.set(sampleHistory, LocalDate.of(2024, 7, 15));
+            nextServiceDateField.set(sampleHistory, today.plusDays(30));
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
@@ -102,7 +115,7 @@ class ServiceReminderServiceTest {
     void createReminder_withValidRequest_createsAndReturnsReminder() {
         when(serviceHistoryRepository.findById(100L)).thenReturn(Optional.of(sampleHistory));
         when(reminderRepository.findByServiceHistoryId(100L)).thenReturn(List.of());
-        when(reminderRepository.save(any(ServiceReminder.class))).thenReturn(savedReminder);
+        mockSave();
 
         ServiceReminderResponse response = reminderService.createReminder(validCreateRequest);
 
@@ -112,6 +125,7 @@ class ServiceReminderServiceTest {
         assertEquals(1L, response.getCustomerId());
         assertEquals(ServiceReminderStatus.PENDING, response.getStatus());
         verify(reminderRepository).save(any(ServiceReminder.class));
+        verify(auditLogService).logEvent(eq(99L), eq("CREATE"), eq("SERVICE_REMINDER"), eq(1L), isNull(), anyString(), anyString(), isNull());
     }
 
     @Test
@@ -131,7 +145,7 @@ class ServiceReminderServiceTest {
                 () -> reminderService.createReminder(validCreateRequest));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
-        assertTrue(ex.getReason().contains("Vehicle ID and customer ID are required"));
+        assertTrue(ex.getReason().contains("Vehicle ID must be positive"));
     }
 
     @Test
@@ -152,7 +166,7 @@ class ServiceReminderServiceTest {
                 () -> reminderService.createReminder(validCreateRequest));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
-        assertTrue(ex.getReason().contains("Reminder date and next service date are required"));
+        assertTrue(ex.getReason().contains("Service date and reminder date are required"));
     }
 
     @Test
@@ -168,7 +182,7 @@ class ServiceReminderServiceTest {
     @Test
     void createReminder_withIncorrectReminderDateOffset_throwsBadRequest() {
         // Reminder date must be exactly 7 days before next service date
-        validCreateRequest.setReminderDate(LocalDate.of(2024, 7, 7)); // 8 days before
+        validCreateRequest.setReminderDate(today.plusDays(22)); // 8 days before
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> reminderService.createReminder(validCreateRequest));
@@ -227,14 +241,14 @@ class ServiceReminderServiceTest {
         try {
             java.lang.reflect.Field nextServiceDateField = ServiceHistory.class.getDeclaredField("nextServiceDate");
             nextServiceDateField.setAccessible(true);
-            nextServiceDateField.set(sampleHistory, LocalDate.now(businessZone).plusMonths(6));
+            nextServiceDateField.set(sampleHistory, today.plusDays(30));
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
 
         when(serviceHistoryRepository.findById(100L)).thenReturn(Optional.of(sampleHistory));
         when(reminderRepository.findByServiceHistoryId(100L)).thenReturn(List.of());
-        when(reminderRepository.save(any(ServiceReminder.class))).thenReturn(savedReminder);
+        mockSave();
 
         ServiceReminderResponse response = reminderService.generateFromServiceHistory(genRequest);
 
@@ -242,7 +256,10 @@ class ServiceReminderServiceTest {
         assertEquals(1L, response.getId());
         assertEquals(100L, response.getServiceHistoryId());
         assertEquals(ServiceReminderStatus.PENDING, response.getStatus());
-        verify(reminderRepository).save(any(ServiceReminder.class));
+        ArgumentCaptor<ServiceReminder> captor = ArgumentCaptor.forClass(ServiceReminder.class);
+        verify(reminderRepository).save(captor.capture());
+        assertEquals(today.plusDays(23), captor.getValue().getReminderDate());
+        assertTrue(captor.getValue().getMessage().contains("50000 km"));
     }
 
     @Test
@@ -432,6 +449,8 @@ class ServiceReminderServiceTest {
 
     @Test
     void getDueReminders_returnsDueRemindersWithoutNotifications() {
+        savedReminder.setReminderDate(today);
+        savedReminder.setNextServiceDate(today.plusDays(7));
         when(reminderRepository.findByStatusAndNotificationIdIsNullAndReminderDateLessThanEqual(
                 eq(ServiceReminderStatus.PENDING), any(LocalDate.class)))
                 .thenReturn(List.of(savedReminder));
@@ -447,6 +466,8 @@ class ServiceReminderServiceTest {
 
     @Test
     void sendReminder_withValidRequest_queuesNotification() {
+        savedReminder.setReminderDate(today);
+        savedReminder.setNextServiceDate(today.plusDays(7));
         NotificationResponse notificationResponse = new NotificationResponse();
         notificationResponse.setId(500L);
         notificationResponse.setStatus(NotificationStatus.PENDING);
@@ -454,13 +475,21 @@ class ServiceReminderServiceTest {
         when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
         when(notificationService.sendNotification(any(NotificationSendRequest.class)))
                 .thenReturn(notificationResponse);
-        when(reminderRepository.save(any(ServiceReminder.class))).thenReturn(savedReminder);
+        mockSave();
 
         ServiceReminderResponse response = reminderService.sendReminder(1L, "+94771234567");
 
         assertNotNull(response);
         assertEquals(500L, response.getNotificationId());
-        verify(notificationService).sendNotification(any(NotificationSendRequest.class));
+        assertEquals(ServiceReminderStatus.PENDING, response.getStatus());
+        ArgumentCaptor<NotificationSendRequest> captor = ArgumentCaptor.forClass(NotificationSendRequest.class);
+        verify(notificationService).sendNotification(captor.capture());
+        assertEquals(NotificationChannel.SMS, captor.getValue().getChannel());
+        assertEquals(NotificationType.SERVICE_REMINDER, captor.getValue().getType());
+        assertEquals(1L, captor.getValue().getCustomerId());
+        assertEquals(10L, captor.getValue().getVehicleId());
+        assertEquals("+94771234567", captor.getValue().getRecipient());
+        verify(auditLogService).logEvent(eq(99L), eq("NOTIFICATION_QUEUED"), eq("SERVICE_REMINDER"), eq(1L), anyString(), contains("+94****7"), anyString(), isNull());
     }
 
     @Test
@@ -494,7 +523,7 @@ class ServiceReminderServiceTest {
                 () -> reminderService.sendReminder(1L, "+94771234567"));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
-        assertTrue(ex.getReason().contains("Only pending reminders can be sent"));
+        assertTrue(ex.getReason().contains("Only pending reminders can be modified"));
     }
 
     @Test
@@ -511,6 +540,8 @@ class ServiceReminderServiceTest {
 
     @Test
     void sendReminder_withBlankRecipient_throwsBadRequest() {
+        savedReminder.setReminderDate(today);
+        savedReminder.setNextServiceDate(today.plusDays(7));
         when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
@@ -522,6 +553,8 @@ class ServiceReminderServiceTest {
 
     @Test
     void sendReminder_withFailedNotificationValidation_keepsReminderEligible() {
+        savedReminder.setReminderDate(today);
+        savedReminder.setNextServiceDate(today.plusDays(7));
         NotificationResponse failedResponse = new NotificationResponse();
         failedResponse.setId(500L);
         failedResponse.setStatus(NotificationStatus.FAILED);
@@ -530,11 +563,13 @@ class ServiceReminderServiceTest {
         when(notificationService.sendNotification(any(NotificationSendRequest.class)))
                 .thenReturn(failedResponse);
 
-        ServiceReminderResponse response = reminderService.sendReminder(1L, "invalid-phone");
+        ServiceReminderResponse response = reminderService.sendReminder(1L, "+94771234567");
 
         // Notification ID should NOT be set on reminder
         assertNull(response.getNotificationId());
         verify(reminderRepository, never()).save(any());
+        assertEquals(ServiceReminderStatus.PENDING, response.getStatus());
+        verifyNoInteractions(auditLogService);
     }
 
     // =====================================================
@@ -543,36 +578,37 @@ class ServiceReminderServiceTest {
 
     @Test
     void cancelReminder_withValidPendingReminder_cancels() {
-        when(reminderRepository.findById(1L)).thenReturn(Optional.of(savedReminder));
-        when(reminderRepository.save(any(ServiceReminder.class))).thenReturn(savedReminder);
+        when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
+        mockSave();
 
         ServiceReminderResponse response = reminderService.cancelReminder(1L);
 
         assertEquals(ServiceReminderStatus.CANCELLED, response.getStatus());
+        verify(auditLogService).logEvent(eq(99L), eq("CANCEL"), eq("SERVICE_REMINDER"), eq(1L), anyString(), anyString(), anyString(), isNull());
     }
 
     @Test
     void cancelReminder_withNonPendingStatus_throwsConflict() {
         savedReminder.setStatus(ServiceReminderStatus.SENT);
-        when(reminderRepository.findById(1L)).thenReturn(Optional.of(savedReminder));
+        when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> reminderService.cancelReminder(1L));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
-        assertTrue(ex.getReason().contains("Only pending reminders can be cancelled"));
+        assertTrue(ex.getReason().contains("Only pending reminders can be modified"));
     }
 
     @Test
     void cancelReminder_withQueuedNotification_throwsConflict() {
         savedReminder.setNotificationId(500L);
-        when(reminderRepository.findById(1L)).thenReturn(Optional.of(savedReminder));
+        when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> reminderService.cancelReminder(1L));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
-        assertTrue(ex.getReason().contains("cancel it through the Notification module"));
+        assertTrue(ex.getReason().contains("already been queued"));
     }
 
     // =====================================================
@@ -581,29 +617,34 @@ class ServiceReminderServiceTest {
 
     @Test
     void updateReminder_withValidRequest_updatesReminder() {
+        savedReminder.setServiceHistoryId(null);
         ServiceReminderUpdateRequest updateRequest = new ServiceReminderUpdateRequest();
-        updateRequest.setNextServiceDate(LocalDate.of(2024, 8, 15));
-        updateRequest.setReminderDate(LocalDate.of(2024, 8, 8));
+        updateRequest.setNextServiceDate(today.plusDays(60));
+        updateRequest.setReminderDate(today.plusDays(53));
         updateRequest.setMessage("Updated message");
-        updateRequest.setAiSuggestedDate(LocalDate.of(2024, 8, 15));
+        updateRequest.setAiSuggestedDate(today.plusDays(60));
 
-        when(reminderRepository.findById(1L)).thenReturn(Optional.of(savedReminder));
-        when(reminderRepository.save(any(ServiceReminder.class))).thenReturn(savedReminder);
+        when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
+        mockSave();
 
         ServiceReminderResponse response = reminderService.updateReminder(1L, updateRequest);
 
         assertNotNull(response);
         verify(reminderRepository).save(any(ServiceReminder.class));
+        assertEquals(today.plusDays(60), response.getNextServiceDate());
+        assertEquals("Updated message", response.getMessage());
+        verify(auditLogService).logEvent(eq(99L), eq("UPDATE"), eq("SERVICE_REMINDER"), eq(1L), anyString(), anyString(), anyString(), isNull());
     }
 
     @Test
     void updateReminder_withNonPendingStatus_throwsConflict() {
+        savedReminder.setServiceHistoryId(null);
         savedReminder.setStatus(ServiceReminderStatus.SENT);
-        when(reminderRepository.findById(1L)).thenReturn(Optional.of(savedReminder));
+        when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
 
         ServiceReminderUpdateRequest updateRequest = new ServiceReminderUpdateRequest();
-        updateRequest.setNextServiceDate(LocalDate.of(2024, 8, 15));
-        updateRequest.setReminderDate(LocalDate.of(2024, 8, 8));
+        updateRequest.setNextServiceDate(today.plusDays(60));
+        updateRequest.setReminderDate(today.plusDays(53));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> reminderService.updateReminder(1L, updateRequest));
@@ -613,11 +654,12 @@ class ServiceReminderServiceTest {
 
     @Test
     void updateReminder_withIncorrectDateOffset_throwsBadRequest() {
+        savedReminder.setServiceHistoryId(null);
         ServiceReminderUpdateRequest updateRequest = new ServiceReminderUpdateRequest();
-        updateRequest.setNextServiceDate(LocalDate.of(2024, 8, 15));
-        updateRequest.setReminderDate(LocalDate.of(2024, 8, 7)); // 8 days, not 7
+        updateRequest.setNextServiceDate(today.plusDays(60));
+        updateRequest.setReminderDate(today.plusDays(52)); // 8 days, not 7
 
-        when(reminderRepository.findById(1L)).thenReturn(Optional.of(savedReminder));
+        when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> reminderService.updateReminder(1L, updateRequest));
@@ -628,12 +670,13 @@ class ServiceReminderServiceTest {
 
     @Test
     void updateReminder_withBlankMessage_throwsBadRequest() {
+        savedReminder.setServiceHistoryId(null);
         ServiceReminderUpdateRequest updateRequest = new ServiceReminderUpdateRequest();
-        updateRequest.setNextServiceDate(LocalDate.of(2024, 8, 15));
-        updateRequest.setReminderDate(LocalDate.of(2024, 8, 8));
+        updateRequest.setNextServiceDate(today.plusDays(60));
+        updateRequest.setReminderDate(today.plusDays(53));
         updateRequest.setMessage("   ");
 
-        when(reminderRepository.findById(1L)).thenReturn(Optional.of(savedReminder));
+        when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> reminderService.updateReminder(1L, updateRequest));
@@ -644,18 +687,19 @@ class ServiceReminderServiceTest {
 
     @Test
     void updateReminder_withQueuedNotification_throwsConflict() {
+        savedReminder.setServiceHistoryId(null);
         savedReminder.setNotificationId(500L);
-        when(reminderRepository.findById(1L)).thenReturn(Optional.of(savedReminder));
+        when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
 
         ServiceReminderUpdateRequest updateRequest = new ServiceReminderUpdateRequest();
-        updateRequest.setNextServiceDate(LocalDate.of(2024, 8, 15));
-        updateRequest.setReminderDate(LocalDate.of(2024, 8, 8));
+        updateRequest.setNextServiceDate(today.plusDays(60));
+        updateRequest.setReminderDate(today.plusDays(53));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> reminderService.updateReminder(1L, updateRequest));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
-        assertTrue(ex.getReason().contains("Cannot edit a reminder after its notification is queued"));
+        assertTrue(ex.getReason().contains("already been queued"));
     }
 
     // =====================================================
@@ -685,8 +729,8 @@ class ServiceReminderServiceTest {
         assertEquals(10L, response.getVehicleId());
         assertEquals(1L, response.getCustomerId());
         assertEquals(100L, response.getServiceHistoryId());
-        assertEquals(LocalDate.of(2024, 7, 15), response.getNextServiceDate());
-        assertEquals(LocalDate.of(2024, 7, 8), response.getReminderDate());
+        assertEquals(today.plusDays(30), response.getNextServiceDate());
+        assertEquals(today.plusDays(23), response.getReminderDate());
         assertEquals(ServiceReminderStatus.PENDING, response.getStatus());
         assertEquals("Your service is due soon", response.getMessage());
         assertNotNull(response.getCreatedAt());
@@ -698,8 +742,8 @@ class ServiceReminderServiceTest {
         reminder.setVehicleId(10L);
         reminder.setCustomerId(1L);
         reminder.setServiceHistoryId(100L);
-        reminder.setNextServiceDate(LocalDate.of(2024, 7, 15));
-        reminder.setReminderDate(LocalDate.of(2024, 7, 8));
+        reminder.setNextServiceDate(today.plusDays(30));
+        reminder.setReminderDate(today.plusDays(23));
         reminder.setMessage("Your service is due soon");
         reminder.setStatus(ServiceReminderStatus.PENDING);
         // id, createdAt, updatedAt are set by JPA @PrePersist
@@ -717,5 +761,123 @@ class ServiceReminderServiceTest {
             throw new RuntimeException(e);
         }
         return reminder;
+    }
+
+    private void mockSave() {
+        when(reminderRepository.save(any(ServiceReminder.class))).thenAnswer(invocation -> {
+            ServiceReminder reminder = invocation.getArgument(0);
+            org.springframework.test.util.ReflectionTestUtils.setField(reminder, "id", 1L);
+            return reminder;
+        });
+    }
+
+    @Test
+    void createReminder_rejectsOwnershipMismatch() {
+        when(vehicleCustomerResolver.resolveCustomerId(10L)).thenReturn(2L);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> reminderService.createReminder(validCreateRequest));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verifyNoInteractions(reminderRepository, auditLogService);
+    }
+
+    @Test
+    void createReminder_rejectsMissingOwner() {
+        when(vehicleCustomerResolver.resolveCustomerId(10L)).thenReturn(null);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> reminderService.createReminder(validCreateRequest));
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.getStatusCode());
+        verifyNoInteractions(reminderRepository, auditLogService);
+    }
+
+    @Test
+    void createReminder_rejectsOversizedMessage() {
+        validCreateRequest.setMessage("a".repeat(1601));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> reminderService.createReminder(validCreateRequest));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verifyNoInteractions(reminderRepository, auditLogService);
+    }
+
+    @Test
+    void sendReminder_rejectsExpiredSchedule() {
+        savedReminder.setNextServiceDate(today.minusDays(1));
+        savedReminder.setReminderDate(today.minusDays(8));
+        when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> reminderService.sendReminder(1L, "+94771234567"));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verifyNoInteractions(notificationService, auditLogService);
+        verify(reminderRepository, never()).save(any());
+    }
+
+    @Test
+    void getDueReminders_excludesExpiredServiceDates() {
+        savedReminder.setNextServiceDate(today.minusDays(1));
+        savedReminder.setReminderDate(today.minusDays(8));
+        when(reminderRepository.findByStatusAndNotificationIdIsNullAndReminderDateLessThanEqual(
+                eq(ServiceReminderStatus.PENDING), any(LocalDate.class))).thenReturn(List.of(savedReminder));
+        assertTrue(reminderService.getDueReminders().isEmpty());
+    }
+
+    @Test
+    void updateReminder_rejectsConflictingLinkedDate() {
+        when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
+        when(serviceHistoryRepository.findById(100L)).thenReturn(Optional.of(sampleHistory));
+        ServiceReminderUpdateRequest request = new ServiceReminderUpdateRequest();
+        request.setNextServiceDate(today.plusDays(60));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> reminderService.updateReminder(1L, request));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals(today.plusDays(30), savedReminder.getNextServiceDate());
+        verify(reminderRepository, never()).save(any());
+    }
+
+    @Test
+    void synchronizeFromServiceHistory_reschedulesPendingReminder() {
+        sampleHistory.setNextServiceDate(today.plusDays(60));
+        savedReminder.setAiSuggestedDate(today.plusDays(30));
+        when(serviceHistoryRepository.findById(100L)).thenReturn(Optional.of(sampleHistory));
+        when(reminderRepository.findByServiceHistoryId(100L)).thenReturn(List.of(savedReminder));
+        when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
+        mockSave();
+        reminderService.synchronizeFromServiceHistory(100L, 5L, "192.168.1.1");
+        assertEquals(today.plusDays(60), savedReminder.getNextServiceDate());
+        assertEquals(today.plusDays(53), savedReminder.getReminderDate());
+        assertNull(savedReminder.getAiSuggestedDate());
+        verify(auditLogService).logEvent(eq(5L), eq("UPDATE"), eq("SERVICE_REMINDER"), eq(1L), anyString(), anyString(), anyString(), eq("192.168.1.1"));
+    }
+
+    @Test
+    void synchronizeFromServiceHistory_rejectsQueuedReminder() {
+        savedReminder.setNotificationId(500L);
+        when(serviceHistoryRepository.findById(100L)).thenReturn(Optional.of(sampleHistory));
+        when(reminderRepository.findByServiceHistoryId(100L)).thenReturn(List.of(savedReminder));
+        when(reminderRepository.findLockedById(1L)).thenReturn(Optional.of(savedReminder));
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> reminderService.synchronizeFromServiceHistory(100L, 5L, null));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(reminderRepository, never()).save(any());
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void synchronizeFromServiceHistory_createsMissingEligibleReminder() {
+        when(serviceHistoryRepository.findById(100L)).thenReturn(Optional.of(sampleHistory));
+        when(reminderRepository.findByServiceHistoryId(100L)).thenReturn(List.of());
+        mockSave();
+        reminderService.synchronizeFromServiceHistory(100L, 5L, null);
+        verify(reminderRepository).save(argThat(r -> Long.valueOf(100L).equals(r.getServiceHistoryId())
+                && today.plusDays(23).equals(r.getReminderDate())));
+        verify(auditLogService).logEvent(eq(5L), eq("CREATE"), eq("SERVICE_REMINDER"), eq(1L), isNull(), anyString(), anyString(), isNull());
+    }
+
+    @Test
+    void synchronizeFromServiceHistory_skipsMissingNextDate() {
+        sampleHistory.setNextServiceDate(null);
+        when(serviceHistoryRepository.findById(100L)).thenReturn(Optional.of(sampleHistory));
+        when(reminderRepository.findByServiceHistoryId(100L)).thenReturn(List.of());
+        reminderService.synchronizeFromServiceHistory(100L, 5L, null);
+        verify(reminderRepository, never()).save(any());
+        verifyNoInteractions(auditLogService);
     }
 }

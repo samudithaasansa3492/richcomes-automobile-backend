@@ -3,6 +3,8 @@ package com.richcomes.garage.notification.dto;
 import com.richcomes.garage.notification.enums.NotificationChannel;
 import com.richcomes.garage.notification.enums.NotificationStatus;
 import com.richcomes.garage.notification.enums.NotificationType;
+import com.richcomes.garage.notification.enums.NotificationDeliveryStatus;
+
 import java.time.Instant;
 import java.time.LocalDateTime;
 
@@ -12,21 +14,40 @@ public class NotificationResponse {
     private Long customerId;
     private Long vehicleId;
     private Long appointmentId;
+
     private NotificationType type;
     private NotificationChannel channel;
+
     private String recipient;
     private String message;
+
     private NotificationStatus status;
+
     private LocalDateTime sentAt;
     private String failureReason;
+
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+
+    // Retry tracking
+
     private int retryCount;
     private Instant nextRetryAt;
     private String providerMessageId;
 
+    // Provider delivery tracking - B03
+
+    private NotificationDeliveryStatus deliveryStatus;
+    private Instant deliveredAt;
+    private String providerErrorCode;
+    private Instant lastCallbackAt;
+
     public NotificationResponse() {
     }
+
+    // =====================================================
+    // BASIC INFORMATION
+    // =====================================================
 
     public Long getId() {
         return id;
@@ -92,6 +113,10 @@ public class NotificationResponse {
         this.message = message;
     }
 
+    // =====================================================
+    // NOTIFICATION STATUS
+    // =====================================================
+
     public NotificationStatus getStatus() {
         return status;
     }
@@ -132,6 +157,10 @@ public class NotificationResponse {
         this.updatedAt = updatedAt;
     }
 
+    // =====================================================
+    // RETRY TRACKING
+    // =====================================================
+
     public int getRetryCount() {
         return retryCount;
     }
@@ -154,5 +183,43 @@ public class NotificationResponse {
 
     public void setProviderMessageId(String providerMessageId) {
         this.providerMessageId = providerMessageId;
+    }
+
+    // =====================================================
+    // PROVIDER DELIVERY TRACKING - B03
+    // =====================================================
+
+    public NotificationDeliveryStatus getDeliveryStatus() {
+        return deliveryStatus;
+    }
+
+    public void setDeliveryStatus(
+            NotificationDeliveryStatus deliveryStatus) {
+
+        this.deliveryStatus = deliveryStatus;
+    }
+
+    public Instant getDeliveredAt() {
+        return deliveredAt;
+    }
+
+    public void setDeliveredAt(Instant deliveredAt) {
+        this.deliveredAt = deliveredAt;
+    }
+
+    public String getProviderErrorCode() {
+        return providerErrorCode;
+    }
+
+    public void setProviderErrorCode(String providerErrorCode) {
+        this.providerErrorCode = providerErrorCode;
+    }
+
+    public Instant getLastCallbackAt() {
+        return lastCallbackAt;
+    }
+
+    public void setLastCallbackAt(Instant lastCallbackAt) {
+        this.lastCallbackAt = lastCallbackAt;
     }
 }

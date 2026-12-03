@@ -40,6 +40,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 public class ReportPdfServiceImpl implements ReportPdfService {
@@ -76,7 +77,7 @@ public class ReportPdfServiceImpl implements ReportPdfService {
             LocalDate referenceDate,
             LocalDate startDate,
             LocalDate endDate,
-            Long technicianId,
+            UUID technicianId,
             Long actorUserId
     ) {
         ReportType effectiveType = reportType != null ? reportType : ReportType.COMPREHENSIVE;
@@ -207,6 +208,16 @@ public class ReportPdfServiceImpl implements ReportPdfService {
         });
         document.add(kpis);
 
+        addSectionTitle(document, "SMS Provider Delivery Outcomes");
+        document.add(createKpiGrid(new String[][]{
+                {"Delivered", formatCount(data.getDeliveredNotificationsInPeriod())},
+                {"Undelivered", formatCount(data.getUndeliveredNotificationsInPeriod())},
+                {"Delivery Failed", formatCount(data.getDeliveryFailedNotificationsInPeriod())},
+                {"Unknown Delivery", formatCount(data.getUnknownDeliveryNotificationsInPeriod())}
+        }));
+        document.add(new Paragraph("Latest known delivery outcomes for submitted SMS notifications created in the selected period.", NOTE_FONT));
+        document.add(createVisualBreakdownTable(data.getNotificationDeliveryStatusDistribution(), "Delivery Status"));
+
         addSectionTitle(document, "Job Status Distribution");
         document.add(createVisualBreakdownTable(data.getJobStatusDistribution(), "Status"));
 
@@ -242,7 +253,7 @@ public class ReportPdfServiceImpl implements ReportPdfService {
                 {"Selling Valuation", formatCurrency(data.getTotalInventorySellingValue())},
                 {"Low Stock Alerts", String.valueOf(data.getLowStockCount())},
                 {"Confirmed GRNs", String.valueOf(data.getConfirmedGrnsInPeriod())},
-                {"GRN Procurement Spend", formatCurrency(data.getConfirmedGrnTotalSpend())},
+                {"Confirmed GRN Value", formatCurrency(data.getConfirmedGrnTotalSpend())},
                 {"Stock IN / OUT Qty", data.getStockInQuantity() + " / " + data.getStockOutQuantity()}
         });
         document.add(kpis);
@@ -314,7 +325,7 @@ public class ReportPdfServiceImpl implements ReportPdfService {
                 {"Service History Revenue", formatCurrency(data.getRecordedServiceRevenue())},
                 {"Avg Service Ticket", formatCurrency(data.getAverageServiceTicketValue())},
                 {"Job Billable Total", formatCurrency(data.getJobBillableTotal())},
-                {"GRN Procurement Spend", formatCurrency(data.getConfirmedGrnProcurementSpend())},
+                {"Confirmed GRN Value", formatCurrency(data.getConfirmedGrnProcurementSpend())},
                 {"Revenue Less Procurement (Estimate)",
                 formatCurrency(data.getNetOperatingCashEstimate())},
                 {"Draft GRN Pending", formatCurrency(data.getDraftGrnPendingValue())},
@@ -322,6 +333,18 @@ public class ReportPdfServiceImpl implements ReportPdfService {
                 {"Customer Credit Pool", formatCurrency(data.getTotalCustomerCreditLimitPool())}
         });
         document.add(kpis);
+
+        addSectionTitle(document, "Billing and Cash Ledger Metrics");
+        document.add(createKpiGrid(new String[][]{
+                {"Total Invoiced", formatCurrency(data.getTotalInvoicedAmount())},
+                {"Recorded Payments", formatCurrency(data.getTotalPaymentsReceived())},
+                {"Outstanding Balance", formatCurrency(data.getTotalOutstandingAmount())},
+                {"Cash Inflow", formatCurrency(data.getCashInflow())},
+                {"Cash Outflow", formatCurrency(data.getCashOutflow())},
+                {"Net Cash Flow", formatCurrency(data.getNetCashFlow())}
+        }));
+        addSectionTitle(document, "Recorded Payments by Method (LKR)");
+        document.add(createVisualBreakdownTable(data.getPaymentMethodBreakdown(), "Payment Method"));
 
         if (data.getBillingIntegrationNote() != null && !data.getBillingIntegrationNote().isBlank()) {
             Paragraph note = new Paragraph("Note: " + data.getBillingIntegrationNote(), NOTE_FONT);
@@ -358,7 +381,7 @@ public class ReportPdfServiceImpl implements ReportPdfService {
         PdfPTable kpis = createKpiGrid(new String[][]{
                 {"Active / Total Staff", data.getActiveEmployees() + " / " + data.getTotalEmployees()},
                 {"Technicians Tracked", String.valueOf(data.getActiveTechniciansTracked())},
-                {"System Users Tracked", String.valueOf(data.getSystemActorsTracked())},
+                {"Known System Actors", String.valueOf(data.getSystemActorsTracked())},
                 {"Audit Events in Period", String.valueOf(data.getTotalAuditEventsInPeriod())}
         });
         document.add(kpis);
@@ -367,7 +390,7 @@ public class ReportPdfServiceImpl implements ReportPdfService {
         document.add(createVisualBreakdownTable(data.getEmployeePositionDistribution(), "Position"));
 
         addSectionTitle(document, "Technician Job & Revenue Performance");
-        PdfPTable techTable = createStyledTable(new float[]{1.2f, 1f, 1f, 1.2f, 1.2f, 1.8f, 1.8f});
+        PdfPTable techTable = createStyledTable(new float[]{2.8f, 1f, 1f, 1.2f, 1.2f, 1.8f, 1.8f});
         addTableHeader(techTable, "Tech ID", "Assigned", "Done", "Rate %", "Hours", "Billable (LKR)", "History Rev (LKR)");
         List<PerformanceReportResponse.TechnicianPerformanceItem> techItems = safeList(data.getTechnicianPerformances());
         if (techItems.isEmpty()) {
@@ -375,7 +398,7 @@ public class ReportPdfServiceImpl implements ReportPdfService {
         } else {
             boolean alt = false;
             for (PerformanceReportResponse.TechnicianPerformanceItem t : techItems) {
-                String techLabel = t.getTechnicianId() != null ? "#" + t.getTechnicianId() : "-";
+                String techLabel = t.getTechnicianId() != null ? t.getTechnicianId().toString() : "-";
                 addRowCell(techTable, techLabel, Element.ALIGN_LEFT, alt, BODY_BOLD_FONT);
                 addRowCell(techTable, String.valueOf(t.getTotalJobsAssigned()), Element.ALIGN_RIGHT, alt);
                 addRowCell(techTable, String.valueOf(t.getCompletedJobs()), Element.ALIGN_RIGHT, alt);
@@ -388,17 +411,18 @@ public class ReportPdfServiceImpl implements ReportPdfService {
         }
         document.add(techTable);
 
-        addSectionTitle(document, "System User Activity (Audit Trail)");
-        PdfPTable userTable = createStyledTable(new float[]{1.3f, 1.2f, 2.5f, 2.5f, 2f});
-        addTableHeader(userTable, "User ID", "Actions", "By Action Type", "By Entity", "Last Activity");
+        addSectionTitle(document, "Actor Activity (Audit Trail)");
+        PdfPTable userTable = createStyledTable(new float[]{1.2f, 1.2f, 0.9f, 2.1f, 2.1f, 1.8f});
+        addTableHeader(userTable, "Actor ID", "Actor Type", "Actions", "By Action Type", "By Entity", "Last Activity");
         List<PerformanceReportResponse.UserAuditActivityItem> userItems = safeList(data.getUserAuditActivities());
         if (userItems.isEmpty()) {
-            addEmptyRow(userTable, 5, "No user audit activity recorded in this period.");
+            addEmptyRow(userTable, 6, "No user audit activity recorded in this period.");
         } else {
             boolean alt = false;
             for (PerformanceReportResponse.UserAuditActivityItem u : userItems) {
-                String actorLabel = u.getActorUserId() != null ? "User #" + u.getActorUserId() : "-";
+                String actorLabel = u.getActorUserId() != null ? "#" + u.getActorUserId() : "-";
                 addRowCell(userTable, actorLabel, Element.ALIGN_LEFT, alt, BODY_BOLD_FONT);
+                addRowCell(userTable, u.getActorType() != null ? u.getActorType() : "UNKNOWN", Element.ALIGN_LEFT, alt);
                 addRowCell(userTable, String.valueOf(u.getTotalActions()), Element.ALIGN_RIGHT, alt);
                 addRowCell(userTable, formatMap(u.getActionsByType()), Element.ALIGN_LEFT, alt);
                 addRowCell(userTable, formatMap(u.getActionsByEntity()), Element.ALIGN_LEFT, alt);
@@ -461,6 +485,10 @@ public class ReportPdfServiceImpl implements ReportPdfService {
         PdfPTable table = createStyledTable(new float[]{2.4f, 1.1f, 1.5f, 1.1f, 2.8f});
         addTableHeader(table, labelHeader, "Count", "Value", "%", "Visual Distribution");
 
+        if (segments == null) {
+            addEmptyRow(table, 5, "N/A - breakdown unavailable.");
+            return table;
+        }
         List<ChartSeriesDTO.ChartSegment> safeSegments = safeList(segments);
         if (safeSegments.isEmpty()) {
             addEmptyRow(table, 5, "No breakdown data available.");
@@ -576,8 +604,15 @@ public class ReportPdfServiceImpl implements ReportPdfService {
         return amount.toPlainString() + "%";
     }
 
+    private String formatCount(Long value) {
+        return value == null ? "N/A" : value.toString();
+    }
+
     private String formatCurrency(BigDecimal value) {
-        BigDecimal amount = (value != null ? value : BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        if (value == null) {
+            return "N/A";
+        }
+        BigDecimal amount = value.setScale(2, RoundingMode.HALF_UP);
         NumberFormat nf = NumberFormat.getNumberInstance(Locale.US);
         nf.setMinimumFractionDigits(2);
         nf.setMaximumFractionDigits(2);

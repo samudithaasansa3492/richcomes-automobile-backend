@@ -1,11 +1,23 @@
 package com.richcomes.garage.reminder.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
-import java.time.LocalDate;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 
+import java.time.LocalDate;
+
+/**
+ * Request DTO for creating a service reminder.
+ */
 public class ServiceReminderCreateRequest {
+
+    // =====================================================
+    // VEHICLE AND CUSTOMER REFERENCES
+    // =====================================================
 
     @NotNull(message = "Vehicle ID is required")
     @Positive(message = "Vehicle ID must be positive")
@@ -15,8 +27,16 @@ public class ServiceReminderCreateRequest {
     @Positive(message = "Customer ID must be positive")
     private Long customerId;
 
+    // =====================================================
+    // OPTIONAL SERVICE HISTORY REFERENCE
+    // =====================================================
+
     @Positive(message = "Service history ID must be positive")
     private Long serviceHistoryId;
+
+    // =====================================================
+    // REMINDER SCHEDULE
+    // =====================================================
 
     @NotNull(message = "Next service date is required")
     private LocalDate nextServiceDate;
@@ -24,13 +44,52 @@ public class ServiceReminderCreateRequest {
     @NotNull(message = "Reminder date is required")
     private LocalDate reminderDate;
 
+    // =====================================================
+    // REMINDER MESSAGE
+    // =====================================================
+
     @NotBlank(message = "Reminder message cannot be blank")
+    @Size(
+            max = 1600,
+            message = "Reminder message cannot exceed 1600 characters"
+    )
     private String message;
+
+    // =====================================================
+    // OPTIONAL AI SUGGESTED DATE
+    // =====================================================
 
     private LocalDate aiSuggestedDate;
 
+    // =====================================================
+    // CONSTRUCTOR
+    // =====================================================
+
     public ServiceReminderCreateRequest() {
     }
+
+    // =====================================================
+    // CROSS-FIELD DATE VALIDATION
+    // =====================================================
+
+    @JsonIgnore
+    @AssertTrue(
+            message = "Reminder date must be exactly 7 days before next service date"
+    )
+    public boolean isReminderScheduleValid() {
+
+        if (nextServiceDate == null || reminderDate == null) {
+            return true;
+        }
+
+        return reminderDate.equals(
+                nextServiceDate.minusDays(7)
+        );
+    }
+
+    // =====================================================
+    // GETTERS AND SETTERS
+    // =====================================================
 
     public Long getVehicleId() {
         return vehicleId;

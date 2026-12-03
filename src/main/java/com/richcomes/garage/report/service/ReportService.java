@@ -10,6 +10,7 @@ import com.richcomes.garage.report.dto.StockReportResponse;
 import com.richcomes.garage.report.enums.ReportPeriod;
 
 import java.time.LocalDate;
+import java.util.UUID;
 
 public interface ReportService {
 
@@ -46,7 +47,7 @@ public interface ReportService {
             LocalDate referenceDate,
             LocalDate startDate,
             LocalDate endDate,
-            Long technicianId,
+            UUID technicianId,
             Long actorUserId
     );
 

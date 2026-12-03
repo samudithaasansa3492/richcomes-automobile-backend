@@ -2,6 +2,7 @@ package com.richcomes.garage.service.entity;
 
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Entity
 @Table(name = "service_jobs", schema = "garage")
@@ -14,7 +15,6 @@ public class ServiceJob {
     @Column(name = "job_no", unique = true, nullable = false)
     private String jobNo;
 
-
     @Column(name = "vehicle_id")
     private Long vehicleId;
 
@@ -24,11 +24,10 @@ public class ServiceJob {
     @Column(name = "appointment_id")
     private Long appointmentId;
 
-
+    // Employee Management uses UUID identifiers.
     @Column(name = "assigned_employee_id")
-    private Long assignedEmployeeId;
+    private UUID assignedEmployeeId;
 
-    // (Status)
     @Enumerated(EnumType.STRING)
     private JobStatus status;
 
@@ -47,50 +46,112 @@ public class ServiceJob {
     @Column(columnDefinition = "TEXT")
     private String notes;
 
-    // Default Constructor
     public ServiceJob() {
     }
 
-    // JobStatus Enum
     public enum JobStatus {
-        PENDING, IN_PROGRESS, COMPLETED, CLOSED, CANCELLED
+        PENDING,
+        IN_PROGRESS,
+        COMPLETED,
+        CLOSED,
+        CANCELLED
     }
 
-    // Getters and Setters
-    public Long getId() { return id; }
-    public void setId(Long id) { this.id = id; }
+    public Long getId() {
+        return id;
+    }
 
-    public String getJobNo() { return jobNo; }
-    public void setJobNo(String jobNo) { this.jobNo = jobNo; }
+    public void setId(Long id) {
+        this.id = id;
+    }
 
-    public Long getVehicleId() { return vehicleId; }
-    public void setVehicleId(Long vehicleId) { this.vehicleId = vehicleId; }
+    public String getJobNo() {
+        return jobNo;
+    }
 
-    public Long getCustomerId() { return customerId; }
-    public void setCustomerId(Long customerId) { this.customerId = customerId; }
+    public void setJobNo(String jobNo) {
+        this.jobNo = jobNo;
+    }
 
+    public Long getVehicleId() {
+        return vehicleId;
+    }
 
-    public Long getAppointmentId() { return appointmentId; }
-    public void setAppointmentId(Long appointmentId) { this.appointmentId = appointmentId; }
+    public void setVehicleId(Long vehicleId) {
+        this.vehicleId = vehicleId;
+    }
 
-    public Long getAssignedEmployeeId() { return assignedEmployeeId; }
-    public void setAssignedEmployeeId(Long assignedEmployeeId) { this.assignedEmployeeId = assignedEmployeeId; }
+    public Long getCustomerId() {
+        return customerId;
+    }
 
-    public JobStatus getStatus() { return status; }
-    public void setStatus(JobStatus status) { this.status = status; }
+    public void setCustomerId(Long customerId) {
+        this.customerId = customerId;
+    }
 
-    public LocalDateTime getJobDate() { return jobDate; }
-    public void setJobDate(LocalDateTime jobDate) { this.jobDate = jobDate; }
+    public Long getAppointmentId() {
+        return appointmentId;
+    }
 
-    public LocalDateTime getExpectedCompletionDate() { return expectedCompletionDate; }
-    public void setExpectedCompletionDate(LocalDateTime expectedCompletionDate) { this.expectedCompletionDate = expectedCompletionDate; }
+    public void setAppointmentId(Long appointmentId) {
+        this.appointmentId = appointmentId;
+    }
 
-    public LocalDateTime getActualCompletionDate() { return actualCompletionDate; }
-    public void setActualCompletionDate(LocalDateTime actualCompletionDate) { this.actualCompletionDate = actualCompletionDate; }
+    public UUID getAssignedEmployeeId() {
+        return assignedEmployeeId;
+    }
 
-    public String getComplaintDescription() { return complaintDescription; }
-    public void setComplaintDescription(String complaintDescription) { this.complaintDescription = complaintDescription; }
+    public void setAssignedEmployeeId(UUID assignedEmployeeId) {
+        this.assignedEmployeeId = assignedEmployeeId;
+    }
 
-    public String getNotes() { return notes; }
-    public void setNotes(String notes) { this.notes = notes; }
+    public JobStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(JobStatus status) {
+        this.status = status;
+    }
+
+    public LocalDateTime getJobDate() {
+        return jobDate;
+    }
+
+    public void setJobDate(LocalDateTime jobDate) {
+        this.jobDate = jobDate;
+    }
+
+    public LocalDateTime getExpectedCompletionDate() {
+        return expectedCompletionDate;
+    }
+
+    public void setExpectedCompletionDate(
+            LocalDateTime expectedCompletionDate) {
+        this.expectedCompletionDate = expectedCompletionDate;
+    }
+
+    public LocalDateTime getActualCompletionDate() {
+        return actualCompletionDate;
+    }
+
+    public void setActualCompletionDate(
+            LocalDateTime actualCompletionDate) {
+        this.actualCompletionDate = actualCompletionDate;
+    }
+
+    public String getComplaintDescription() {
+        return complaintDescription;
+    }
+
+    public void setComplaintDescription(String complaintDescription) {
+        this.complaintDescription = complaintDescription;
+    }
+
+    public String getNotes() {
+        return notes;
+    }
+
+    public void setNotes(String notes) {
+        this.notes = notes;
+    }
 }

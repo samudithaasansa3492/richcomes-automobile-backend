@@ -3,64 +3,164 @@ package com.richcomes.garage.notification.repository;
 import com.richcomes.garage.notification.entity.Notification;
 import com.richcomes.garage.notification.enums.NotificationChannel;
 import com.richcomes.garage.notification.enums.NotificationStatus;
+
+import jakarta.persistence.LockModeType;
+
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 @Repository
-public interface NotificationRepository extends JpaRepository<Notification, Long> {
+public interface NotificationRepository
+        extends JpaRepository<Notification, Long> {
 
-    List<Notification> findByCustomerIdOrderByCreatedAtDesc(Long customerId);
+    // =====================================================
+    // CUSTOMER NOTIFICATIONS
+    // =====================================================
 
-    List<Notification> findByVehicleIdOrderByCreatedAtDesc(Long vehicleId);
+    List<Notification>
+    findByCustomerIdOrderByCreatedAtDesc(
+            Long customerId
+    );
 
-    List<Notification> findByStatusOrderByCreatedAtDesc(NotificationStatus status);
+    // =====================================================
+    // VEHICLE NOTIFICATIONS
+    // =====================================================
 
-    List<Notification> findByChannelOrderByCreatedAtDesc(NotificationChannel channel);
+    List<Notification>
+    findByVehicleIdOrderByCreatedAtDesc(
+            Long vehicleId
+    );
 
-    List<Notification> findByAppointmentId(Long appointmentId);
+    // =====================================================
+    // STATUS FILTERING
+    // =====================================================
 
+    List<Notification>
+    findByStatusOrderByCreatedAtDesc(
+            NotificationStatus status
+    );
 
-    Page<Notification> findAllByOrderByCreatedAtDescIdDesc(
-            Pageable pageable);
+    // =====================================================
+    // CHANNEL FILTERING
+    // =====================================================
 
-    Page<Notification> findByStatusOrderByCreatedAtDescIdDesc(
-            NotificationStatus status,
-            Pageable pageable);
+    List<Notification>
+    findByChannelOrderByCreatedAtDesc(
+            NotificationChannel channel
+    );
 
-    Page<Notification> findByChannelOrderByCreatedAtDescIdDesc(
-            NotificationChannel channel,
-            Pageable pageable);
+    // =====================================================
+    // APPOINTMENT NOTIFICATIONS
+    // =====================================================
 
-    Page<Notification> findByStatusAndChannelOrderByCreatedAtDescIdDesc(
-            NotificationStatus status,
-            NotificationChannel channel,
-            Pageable pageable);
+    List<Notification>
+    findByAppointmentId(
+            Long appointmentId
+    );
+
+    // =====================================================
+    // PESSIMISTIC WRITE LOCK
+    // =====================================================
 
     /**
-     * Find pending notifications eligible for processing.
-     * Criteria:
-     * - Status = PENDING
-     * - Channel in enabled channels
-     * - Next retry time <= now (or null for first attempt)
-     * - Retry count < max retries (enforced by worker)
-     * Uses SELECT FOR UPDATE SKIP LOCKED to prevent concurrent processing
+     * Locks an individual notification during processing.
+     *
+     * Must be called inside an active transaction.
+     *
+     * Used by:
+     * - NotificationDeliveryWorker
+     * - NotificationCallbackService
+     * - NotificationService
      */
-    @Query(value = """
-            SELECT n FROM Notification n
-            WHERE n.status = 'PENDING'
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT n
+            FROM Notification n
+            WHERE n.id = :id
+            """)
+    Optional<Notification> findByIdForUpdate(
+            @Param("id") Long id
+    );
+
+    // =====================================================
+    // PAGINATION
+    // =====================================================
+
+    Page<Notification>
+    findAllByOrderByCreatedAtDescIdDesc(
+            Pageable pageable
+    );
+
+    Page<Notification>
+    findByStatusOrderByCreatedAtDescIdDesc(
+            NotificationStatus status,
+            Pageable pageable
+    );
+
+    Page<Notification>
+    findByChannelOrderByCreatedAtDescIdDesc(
+            NotificationChannel channel,
+            Pageable pageable
+    );
+
+    Page<Notification>
+    findByStatusAndChannelOrderByCreatedAtDescIdDesc(
+
+            NotificationStatus status,
+
+            NotificationChannel channel,
+
+            Pageable pageable
+    );
+
+    // =====================================================
+    // DELIVERY WORKER - PENDING NOTIFICATIONS
+    // =====================================================
+
+    /**
+     * Finds eligible notification candidates.
+     *
+     * Conditions:
+     * - Application status is PENDING
+     * - Channel belongs to an enabled provider
+     * - Retry time is null or already due
+     *
+     * Candidates are locked individually and revalidated
+     * by the delivery worker before submission.
+     */
+    @Query("""
+            SELECT n
+            FROM Notification n
+            WHERE n.status =
+                com.richcomes.garage.notification.enums.NotificationStatus.PENDING
+
               AND n.channel IN :channels
-              AND (n.nextRetryAt IS NULL OR n.nextRetryAt <= :now)
-            ORDER BY n.createdAt ASC
+
+              AND (
+                   n.nextRetryAt IS NULL
+                   OR n.nextRetryAt <= :now
+              )
+
+            ORDER BY n.createdAt ASC, n.id ASC
             """)
     List<Notification> findPendingForProcessing(
-            @Param("channels") List<NotificationChannel> channels,
-            @Param("now") Instant now,
-            Pageable pageable);
+
+            @Param("channels")
+            List<NotificationChannel> channels,
+
+            @Param("now")
+            Instant now,
+
+            Pageable pageable
+    );
 }

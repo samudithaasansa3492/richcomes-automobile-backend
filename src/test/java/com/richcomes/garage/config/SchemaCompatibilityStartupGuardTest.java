@@ -9,13 +9,13 @@ import static org.mockito.Mockito.*;
 
 class SchemaCompatibilityStartupGuardTest {
     @Test
-    void allowsV23SchemaWithRequiredCustomerProofAndChallenge() {
+    void allowsV33SchemaWithRequiredCustomerProofAndChallenge() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(5);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class))).thenReturn(true);
         assertDoesNotThrow(() -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
         verify(jdbc).queryForObject(anyString(), eq(Integer.class));
-        verify(jdbc).queryForObject(anyString(), eq(Boolean.class));
+        verify(jdbc, times(3)).queryForObject(anyString(), eq(Boolean.class));
     }
 
     @Test
@@ -45,4 +45,46 @@ class SchemaCompatibilityStartupGuardTest {
         assertThrows(IllegalStateException.class,
                 () -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
     }
+
+    @Test
+    void rejectsV31SchemaEvenWhenExistingCustomerProofGuardPasses() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(5);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class)))
+                .thenReturn(true, false, false);
+        var error = assertThrows(IllegalStateException.class,
+                () -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
+        assertTrue(error.getMessage().contains("V32 notification columns or V33 technician UUID"));
+    }
+
+    @Test
+    void rejectsV32SchemaWithMissingHistoryUuidRelationship() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(5);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class)))
+                .thenReturn(true, true, false);
+        assertThrows(IllegalStateException.class,
+                () -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
+    }
+
+    @Test
+    void rejectsMissingNotificationColumnsEvenWithHistoryUuidRelationship() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(5);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class)))
+                .thenReturn(true, false, true);
+        assertThrows(IllegalStateException.class,
+                () -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
+    }
+
+    @Test
+    void rejectsUnavailableNewSchemaMetadata() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(5);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class)))
+                .thenReturn(true, null, null);
+        assertThrows(IllegalStateException.class,
+                () -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
+    }
+
 }

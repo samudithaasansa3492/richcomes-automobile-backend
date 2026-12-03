@@ -1,306 +1,710 @@
 package com.richcomes.garage.notification.service;
 
 import com.richcomes.garage.notification.entity.Notification;
-import com.richcomes.garage.notification.enums.NotificationStatus;
+import com.richcomes.garage.notification.enums.*;
 import com.richcomes.garage.notification.provider.NotificationProvider;
-import com.richcomes.garage.notification.provider.NotificationProvider.ProviderSendRequest;
-import com.richcomes.garage.notification.provider.NotificationProvider.ProviderSendResponse;
+import com.richcomes.garage.notification.provider.NotificationProvider.*;
 import com.richcomes.garage.notification.repository.NotificationRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.net.URI;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Optional;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
-/**
- * Background worker that processes PENDING notifications and delivers them via configured providers.
- *
- * Features:
- * - Processes notifications in batches
- * - Uses SELECT FOR UPDATE to prevent concurrent processing
- * - Implements retry with exponential backoff
- * - Handles provider rate limits and temporary failures
- * - Prevents duplicate sends via provider idempotency keys
- * - Safe restart: interrupted notifications return to PENDING for retry
- *
- * Safety:
- * - Only processes PENDING notifications with retry count < max retries
- * - Never processes FAILED notifications (manual retry only)
- * - Fails closed: if provider unavailable, leaves notifications for next run
- * - Logs without exposing sensitive data
- */
 @Component
 public class NotificationDeliveryWorker {
 
-    private static final Logger log = LoggerFactory.getLogger(NotificationDeliveryWorker.class);
+    private static final Logger log =
+            LoggerFactory.getLogger(
+                    NotificationDeliveryWorker.class
+            );
 
-    private final NotificationRepository notificationRepository;
+    private static final String CLAIM =
+            "Submission reserved; reconcile before resend";
+
+    private static final Pattern MESSAGE_SID_PATTERN =
+            Pattern.compile("^(?:SM|MM)[a-fA-F0-9]{32}$");
+
+    private static final long MAX_BACKOFF_MS =
+            60000L;
+
+    private final NotificationRepository repository;
+
     private final List<NotificationProvider> providers;
-    private final NotificationService notificationService;
 
-    // Configuration
+    private final NotificationConsentService consent;
+
+    private final TransactionTemplate tx;
+
     private final int batchSize;
-    private final int maxConcurrentWorkers;
 
-    // Metrics
-    private final AtomicInteger processedCount = new AtomicInteger(0);
-    private final AtomicInteger failedCount = new AtomicInteger(0);
-    private final AtomicInteger skippedCount = new AtomicInteger(0);
+    private final AtomicInteger processed =
+            new AtomicInteger();
+
+    private final AtomicInteger failed =
+            new AtomicInteger();
+
+    private final AtomicInteger skipped =
+            new AtomicInteger();
+
+    @Value("${notification.worker.enabled:false}")
+    private boolean enabled;
+
+    @Value("${notification.callback.enabled:false}")
+    private boolean callbackEnabled;
+
+    @Value("${notification.callback.base-url:}")
+    private String baseUrl;
+
+    // =====================================================
+    // CONSTRUCTOR
+    // =====================================================
 
     public NotificationDeliveryWorker(
-            NotificationRepository notificationRepository,
+
+            NotificationRepository repository,
+
             List<NotificationProvider> providers,
-            NotificationService notificationService,
-            @org.springframework.beans.factory.annotation.Value("${notification.worker.batch-size:50}") int batchSize,
-            @org.springframework.beans.factory.annotation.Value("${notification.worker.max-concurrent:1}") int maxConcurrentWorkers) {
-        this.notificationRepository = notificationRepository;
+
+            NotificationConsentService consent,
+
+            PlatformTransactionManager manager,
+
+            @Value("${notification.worker.batch-size:50}")
+            int batchSize) {
+
+        this.repository = repository;
         this.providers = providers;
-        this.notificationService = notificationService;
-        this.batchSize = Math.max(1, batchSize);
-        this.maxConcurrentWorkers = Math.max(1, maxConcurrentWorkers);
+        this.consent = consent;
+
+        this.batchSize =
+                Math.max(1, Math.min(100, batchSize));
+
+        this.tx = new TransactionTemplate(manager);
+
+        this.tx.setPropagationBehavior(
+                TransactionDefinition.PROPAGATION_REQUIRES_NEW
+        );
     }
 
-    /**
-     * Process pending notifications.
-     * Runs every 30 seconds by default.
-     * Only one instance runs at a time (enforced by @Scheduled single-threaded).
-     */
-    @Scheduled(fixedDelayString = "${notification.worker.interval-ms:30000}")
-    @Transactional
+    // =====================================================
+    // SCHEDULED WORKER
+    // =====================================================
+
+    @Scheduled(
+            fixedDelayString =
+                    "${notification.worker.interval-ms:30000}"
+    )
     public void processPendingNotifications() {
-        if (providers.isEmpty()) {
-            log.debug("No notification providers configured - skipping processing");
+
+        if (!enabled) {
             return;
         }
 
-        log.debug("Starting notification delivery batch processing");
-
-        // Get enabled providers
-        List<NotificationProvider> enabledProviders = providers.stream()
+        var active = providers.stream()
                 .filter(NotificationProvider::isEnabled)
                 .toList();
 
-        if (enabledProviders.isEmpty()) {
-            log.debug("No enabled notification providers - skipping processing");
-            return;
-        }
-
-        // Fetch and lock pending notifications
-        List<Notification> pending = fetchAndLockPending(enabledProviders);
-
-        if (pending.isEmpty()) {
-            log.debug("No pending notifications to process");
-            return;
-        }
-
-        log.info("Processing {} pending notifications", pending.size());
-
-        int batchProcessed = 0;
-        int batchFailed = 0;
-        int batchSkipped = 0;
-
-        for (Notification notification : pending) {
-            try {
-                boolean processed = processNotification(notification, enabledProviders);
-                if (processed) {
-                    batchProcessed++;
-                    processedCount.incrementAndGet();
-                } else {
-                    batchSkipped++;
-                    skippedCount.incrementAndGet();
-                }
-            } catch (Exception e) {
-                batchFailed++;
-                failedCount.incrementAndGet();
-                log.error("Unexpected error processing notification {}: {}",
-                        notification.getId(), e.getMessage(), e);
-                // Don't mark as failed here - let it retry naturally
-            }
-        }
-
-        log.info("Batch complete: processed={}, skipped={}, failed={} (totals: processed={}, failed={}, skipped={})",
-                batchProcessed, batchSkipped, batchFailed,
-                processedCount.get(), failedCount.get(), skippedCount.get());
-    }
-
-    /**
-     * Fetch pending notifications and lock them for processing.
-     * Only picks up notifications that:
-     * - Status = PENDING
-     * - Retry count < provider max retries
-     * - Next retry time <= now (for retries)
-     * - Provider is enabled for this channel
-     */
-    private List<Notification> fetchAndLockPending(List<NotificationProvider> enabledProviders) {
-        // Get all enabled channels
-        var enabledChannels = enabledProviders.stream()
+        var channels = active.stream()
                 .map(NotificationProvider::getChannel)
+                .distinct()
                 .toList();
 
-        // Use repository method with locking
-        return notificationRepository.findPendingForProcessing(
-                enabledChannels,
-                Instant.now(),
-                org.springframework.data.domain.PageRequest.of(0, batchSize)
+        if (channels.isEmpty()) {
+            return;
+        }
+
+        var ids = tx.execute(status ->
+
+                repository.findPendingForProcessing(
+
+                        channels,
+
+                        Instant.now(),
+
+                        PageRequest.of(0, batchSize)
+
+                )
+                .stream()
+                .map(Notification::getId)
+                .toList()
         );
-    }
 
-    /**
-     * Process a single notification through its channel's provider.
-     * @return true if processed (sent or permanently failed), false if skipped for retry
-     */
-    private boolean processNotification(Notification notification, List<NotificationProvider> enabledProviders) {
-        // Find provider for this channel
-        NotificationProvider provider = enabledProviders.stream()
-                .filter(p -> p.getChannel() == notification.getChannel())
-                .findFirst()
-                .orElse(null);
-
-        if (provider == null) {
-            log.warn("No provider for channel {} - skipping notification {}",
-                    notification.getChannel(), notification.getId());
-            return false;
+        if (ids == null) {
+            return;
         }
 
-        // Check retry limits
-        int maxRetries = provider.getMaxRetries();
-        if (notification.getRetryCount() > maxRetries) {
-            log.warn("Notification {} exceeded max retries ({}) - marking permanent failure",
-                    notification.getId(), maxRetries);
-            markPermanentFailure(notification, "Exceeded maximum retry attempts (" + maxRetries + ")");
-            return true;
-        }
+        for (Long id : ids) {
 
-        // Check if it's time to retry (for retried notifications)
-        if (notification.getRetryCount() > 0 && notification.getNextRetryAt() != null) {
-            if (notification.getNextRetryAt().isAfter(Instant.now())) {
-                log.debug("Notification {} not yet due for retry (next: {})",
-                        notification.getId(), notification.getNextRetryAt());
-                return false; // Skip this batch, will pick up next time
+            try {
+
+                deliver(id, active);
+
+            } catch (RuntimeException e) {
+
+                failed.incrementAndGet();
+
+                log.warn(
+                        "Notification {} processing interrupted; inspect persisted state",
+                        id
+                );
             }
         }
+    }
 
-        // Check provider supports this notification type
-        if (notification.getType() != null && !provider.supportsType(notification.getType())) {
-            log.warn("Provider for channel {} does not support type {} - notification {}",
-                    notification.getChannel(), notification.getType(), notification.getId());
-            markPermanentFailure(notification, "Notification type not supported by provider");
-            return true;
+    // =====================================================
+    // DELIVERY CLAIM
+    // =====================================================
+
+    private record Claim(
+
+            NotificationProvider provider,
+
+            ProviderSendRequest request
+
+    ) {}
+
+    private enum Outcome {
+
+        ACCEPTED,
+
+        RETRY_SCHEDULED,
+
+        FAILED,
+
+        SKIPPED
+    }
+
+    // =====================================================
+    // PROCESS INDIVIDUAL NOTIFICATION
+    // =====================================================
+
+    private void deliver(
+
+            Long id,
+
+            List<NotificationProvider> active) {
+
+        // Transaction 1:
+        // Lock, validate and reserve notification.
+
+        Claim claim = tx.execute(status -> {
+
+            Notification n =
+                    repository.findByIdForUpdate(id)
+                            .orElse(null);
+
+            if (n == null
+
+                    || n.getStatus()
+                        != NotificationStatus.PENDING
+
+                    || (
+                        n.getNextRetryAt() != null
+
+                        && n.getNextRetryAt()
+                                .isAfter(Instant.now())
+                    )) {
+
+                return null;
+            }
+
+            NotificationProvider provider =
+                    active.stream()
+
+                            .filter(p ->
+                                    p.getChannel()
+                                            == n.getChannel())
+
+                            .findFirst()
+
+                            .orElse(null);
+
+            if (provider == null) {
+
+                return null;
+            }
+
+            // Duplicate protection, retry limits
+            // and customer consent validation.
+
+            if (n.getProviderMessageId() != null
+
+                    || n.getRetryCount() < 0
+
+                    || n.getRetryCount()
+                        > provider.getMaxRetries()
+
+                    || (
+                        n.getDeliveryStatus() != null
+
+                        && n.getDeliveryStatus()
+                            != NotificationDeliveryStatus.UNKNOWN
+                    )
+
+                    || !provider.supportsType(n.getType())
+
+                    || !consent.isAllowed(
+
+                            n.getCustomerId(),
+
+                            n.getChannel(),
+
+                            n.getRecipient()
+                    )) {
+
+                n.setStatus(
+                        NotificationStatus.FAILED
+                );
+
+                n.setFailureReason(
+                        "Not eligible for submission; review"
+                );
+
+                n.setNextRetryAt(null);
+
+                return null;
+            }
+
+            Optional<String> callbackUrl =
+                    Optional.empty();
+
+            if (n.getChannel()
+                    == NotificationChannel.SMS) {
+
+                callbackUrl = callback(id);
+
+                // Do not silently submit without a callback
+                // when callback tracking is explicitly enabled.
+
+                if (callbackEnabled
+                        && callbackUrl.isEmpty()) {
+
+                    log.warn(
+                            "Invalid callback configuration; notification {} not submitted",
+                            id
+                    );
+
+                    return null;
+                }
+            }
+
+            ProviderSendRequest request =
+                    new ProviderSendRequest(
+
+                            n.getRecipient(),
+
+                            n.getMessage(),
+
+                            n.getType(),
+
+                            Optional.of(
+                                    "richcomes-notification-" + id
+                            ),
+
+                            callbackUrl
+                    );
+
+            /*
+             * Reserve before making the external API call.
+             *
+             * FAILED temporarily acts as a quarantine state
+             * using the existing submission status model.
+             *
+             * Do not manually resend reserved records.
+             */
+
+            n.setStatus(
+                    NotificationStatus.FAILED
+            );
+
+            n.setFailureReason(CLAIM);
+
+            n.setNextRetryAt(null);
+
+            // No provider delivery information yet.
+
+            n.setDeliveryStatus(
+                    NotificationDeliveryStatus.UNKNOWN
+            );
+
+            n.setDeliveredAt(null);
+
+            n.setProviderErrorCode(null);
+
+            n.setLastCallbackAt(null);
+
+            return new Claim(provider, request);
+        });
+
+        if (claim == null) {
+
+            skipped.incrementAndGet();
+
+            return;
         }
 
-        // Build send request
-        ProviderSendRequest request = buildSendRequest(notification);
+        // External provider call outside the database
+        // transaction.
+        //
+        // If this throws unexpectedly, the reservation
+        // remains quarantined for reconciliation.
 
-        // Attempt delivery
-        ProviderSendResponse response = provider.send(request);
+        ProviderSendResponse response =
+                claim.provider().send(claim.request());
 
-        if (response.accepted()) {
-            // Success!
-            markSent(notification, response.providerMessageId());
-            return true;
-        } else {
-            // Failure - classify and handle
-            return handleFailure(notification, provider, response);
+        // Transaction 2:
+        // Persist the provider submission result.
+
+        Outcome outcome = tx.execute(status -> {
+
+            Notification n =
+                    repository.findByIdForUpdate(id)
+                            .orElseThrow();
+
+            if (n.getStatus()
+                    != NotificationStatus.FAILED
+
+                    || !CLAIM.equals(
+                            n.getFailureReason()
+                    )) {
+
+                return Outcome.SKIPPED;
+            }
+
+            // =================================================
+            // SUCCESSFUL PROVIDER ACCEPTANCE
+            // =================================================
+
+            if (response != null && response.accepted()) {
+
+                // An accepted SMS must contain
+                // a valid provider message SID.
+
+                if (n.getChannel()
+                        == NotificationChannel.SMS
+
+                        && (
+                            response.providerMessageId() == null
+
+                            || !MESSAGE_SID_PATTERN.matcher(
+                                    response.providerMessageId()
+                            ).matches()
+                        )) {
+
+                    n.setFailureReason(
+                            "Provider accepted submission but message identity is invalid; reconcile"
+                    );
+
+                    n.setProviderErrorCode(
+                            "INVALID_PROVIDER_MESSAGE_ID"
+                    );
+
+                    return Outcome.FAILED;
+                }
+
+                n.setStatus(
+                        NotificationStatus.SENT
+                );
+
+                n.setSentAt(
+                        LocalDateTime.now()
+                );
+
+                n.setProviderMessageId(
+                        response.providerMessageId()
+                );
+
+                n.setFailureReason(null);
+
+                n.setNextRetryAt(null);
+
+                /*
+                 * Provider acceptance does not confirm
+                 * actual delivery.
+                 *
+                 * Both SMS and email remain UNKNOWN
+                 * until verified delivery information
+                 * becomes available.
+                 */
+
+                n.setDeliveryStatus(
+                        NotificationDeliveryStatus.UNKNOWN
+                );
+
+                n.setDeliveredAt(null);
+
+                n.setProviderErrorCode(null);
+
+                n.setLastCallbackAt(null);
+
+                return Outcome.ACCEPTED;
+            }
+
+            // =================================================
+            // RETRY EXPLICIT RATE-LIMIT FAILURES
+            // =================================================
+
+            if (response != null
+
+                    && response.failureDetails() != null
+
+                    && response.failureDetails().category()
+                        == FailureCategory.PROVIDER_RATE_LIMITED
+
+                    && response.failureDetails().retryable()
+
+                    && claim.provider()
+                            .isRetryableFailure(response)
+
+                    && n.getRetryCount()
+                        < claim.provider().getMaxRetries()) {
+
+                int count = n.getRetryCount() + 1;
+
+                n.setRetryCount(count);
+
+                long delay = calculateBackoff(
+
+                        count,
+
+                        claim.provider().getBaseBackoffMs()
+                );
+
+                n.setNextRetryAt(
+                        Instant.now().plusMillis(delay)
+                );
+
+                n.setStatus(
+                        NotificationStatus.PENDING
+                );
+
+                n.setFailureReason(
+                        "Rate limited; retry scheduled"
+                );
+
+                n.setDeliveryStatus(
+                        NotificationDeliveryStatus.UNKNOWN
+                );
+
+                n.setProviderErrorCode(
+                        safeErrorCode(response)
+                );
+
+                return Outcome.RETRY_SCHEDULED;
+            }
+
+            // =================================================
+            // FAILED OR UNCERTAIN SUBMISSION
+            // =================================================
+
+            n.setStatus(
+                    NotificationStatus.FAILED
+            );
+
+            n.setFailureReason(
+                    "Submission failed or uncertain; reconcile before resend"
+            );
+
+            n.setNextRetryAt(null);
+
+            // No verified delivery outcome is available.
+
+            n.setDeliveryStatus(
+                    NotificationDeliveryStatus.UNKNOWN
+            );
+
+            n.setProviderErrorCode(
+                    safeErrorCode(response)
+            );
+
+            return Outcome.FAILED;
+        });
+
+        // Update metrics after successful transaction commit.
+
+        if (outcome == null) {
+
+            return;
+        }
+
+        switch (outcome) {
+
+            case ACCEPTED ->
+
+                    processed.incrementAndGet();
+
+            case FAILED ->
+
+                    failed.incrementAndGet();
+
+            case SKIPPED ->
+
+                    skipped.incrementAndGet();
+
+            case RETRY_SCHEDULED ->
+
+                    log.debug(
+                            "Notification {} scheduled for retry",
+                            id
+                    );
         }
     }
 
-    private ProviderSendRequest buildSendRequest(Notification notification) {
-        String idempotencyKey = "notif-" + notification.getId() + "-retry-" + notification.getRetryCount();
-        String callbackUrl = buildCallbackUrl(notification.getId());
+    // =====================================================
+    // EXPONENTIAL BACKOFF
+    // =====================================================
 
-        return new ProviderSendRequest(
-                notification.getRecipient(),
-                notification.getMessage(),
-                notification.getType(),
-                Optional.of(idempotencyKey),
-                Optional.of(callbackUrl)
+    private long calculateBackoff(
+
+            int retryCount,
+
+            long baseBackoffMs) {
+
+        long base = Math.min(
+
+                MAX_BACKOFF_MS,
+
+                Math.max(
+                        1000L,
+                        baseBackoffMs
+                )
+        );
+
+        long multiplier =
+                1L << Math.min(
+                        Math.max(0, retryCount - 1),
+                        10
+                );
+
+        return Math.min(
+
+                MAX_BACKOFF_MS,
+
+                base * multiplier
         );
     }
 
-    private String buildCallbackUrl(Long notificationId) {
-        // TODO: Configure base URL from properties
-        return "http://localhost:8080/api/v1/notifications/callback/" + notificationId;
-    }
+    // =====================================================
+    // SAFE PROVIDER ERROR CODE
+    // =====================================================
 
-    private boolean handleFailure(Notification notification, NotificationProvider provider, ProviderSendResponse response) {
-        var failure = response.failureDetails();
+    private String safeErrorCode(
+            ProviderSendResponse response) {
 
-        if (failure == null) {
-            log.warn("Notification {} failed without failure details - treating as retryable",
-                    notification.getId());
-            scheduleRetry(notification, provider, true);
-            return true;
+        if (response == null) {
+
+            return "UNKNOWN_PROVIDER_RESPONSE";
         }
 
-        if (failure.retryable()) {
-            log.info("Notification {} retryable failure (category: {}) - scheduling retry {} of {}",
-                    notification.getId(), failure.category(), notification.getRetryCount() + 1, provider.getMaxRetries());
-            scheduleRetry(notification, provider, true);
-            return true;
-        } else {
-            log.warn("Notification {} permanent failure (category: {}) - marking failed",
-                    notification.getId(), failure.category());
-            markPermanentFailure(notification, failure.providerErrorMessage() != null
-                    ? failure.providerErrorMessage()
-                    : "Permanent failure: " + failure.category());
-            return true;
+        if (response.failureDetails() == null) {
+
+            return null;
         }
-    }
 
-    private void scheduleRetry(Notification notification, NotificationProvider provider, boolean retryable) {
-        int nextRetryCount = notification.getRetryCount() + 1;
+        String code =
+                response.failureDetails()
+                        .providerErrorCode();
 
-        // Exponential backoff: base * 2^retryCount
-        long backoffMs = provider.getBaseBackoffMs() * (1L << Math.min(nextRetryCount - 1, 10)); // Cap at 2^10
+        if (code == null || code.isBlank()) {
 
-        // Add jitter (±25%)
-        long jitter = (long) (backoffMs * 0.25 * (Math.random() * 2 - 1));
-        long nextRetryMs = backoffMs + jitter;
+            return null;
+        }
 
-        Instant nextRetryAt = Instant.now().plusMillis(nextRetryMs);
+        code = code.trim();
 
-        notification.setRetryCount(nextRetryCount);
-        notification.setNextRetryAt(nextRetryAt);
-        notification.setFailureReason("Retry " + nextRetryCount + ": " +
-                (retryable ? "retryable" : "permanent") + " failure");
-        notification.setStatus(NotificationStatus.PENDING); // Keep as PENDING for retry
-        notification.setUpdatedAt(LocalDateTime.now());
+        // Store only short, structured error codes.
 
-        notificationRepository.save(notification);
-    }
+        if (!code.matches(
+                "[A-Za-z0-9_.-]{1,100}"
+        )) {
 
-    private void markSent(Notification notification, String providerMessageId) {
-        notification.setStatus(NotificationStatus.SENT);
-        notification.setSentAt(LocalDateTime.now());
-        notification.setProviderMessageId(providerMessageId);
-        notification.setFailureReason(null);
-        notification.setUpdatedAt(LocalDateTime.now());
-        notificationRepository.save(notification);
+            return "PROVIDER_ERROR";
+        }
 
-        log.info("Notification {} marked SENT (provider: {})",
-                notification.getId(), providerMessageId);
-    }
-
-    private void markPermanentFailure(Notification notification, String reason) {
-        notification.setStatus(NotificationStatus.FAILED);
-        notification.setFailureReason(reason);
-        notification.setUpdatedAt(LocalDateTime.now());
-        notificationRepository.save(notification);
-
-        log.warn("Notification {} marked FAILED: {}", notification.getId(), reason);
+        return code;
     }
 
     // =====================================================
-    // METRICS / HEALTH
+    // CALLBACK URL CONFIGURATION
     // =====================================================
 
-    public long getProcessedCount() { return processedCount.get(); }
-    public long getFailedCount() { return failedCount.get(); }
-    public long getSkippedCount() { return skippedCount.get(); }
+    private Optional<String> callback(Long id) {
+
+        if (!callbackEnabled
+
+                || baseUrl == null
+
+                || baseUrl.isBlank()) {
+
+            return Optional.empty();
+        }
+
+        try {
+
+            String base = baseUrl.trim()
+                    .replaceAll("/+$", "");
+
+            URI uri = URI.create(base);
+
+            if (!"https".equalsIgnoreCase(uri.getScheme())
+
+                    || uri.getHost() == null
+
+                    || uri.getUserInfo() != null
+
+                    || uri.getQuery() != null
+
+                    || uri.getFragment() != null) {
+
+                return Optional.empty();
+            }
+
+            return Optional.of(
+
+                    base
+
+                    + "/api/v1/notifications/callback/"
+
+                    + id
+            );
+
+        } catch (IllegalArgumentException e) {
+
+            return Optional.empty();
+        }
+    }
+
+    // =====================================================
+    // METRICS
+    // =====================================================
+
+    public long getProcessedCount() {
+
+        return processed.get();
+    }
+
+    public long getFailedCount() {
+
+        return failed.get();
+    }
+
+    public long getSkippedCount() {
+
+        return skipped.get();
+    }
 }

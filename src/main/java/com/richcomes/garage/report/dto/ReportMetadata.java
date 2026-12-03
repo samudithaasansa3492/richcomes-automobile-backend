@@ -6,15 +6,28 @@ import com.richcomes.garage.report.enums.ReportType;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+/**
+ * Member 06 - Report Metadata.
+ *
+ * Provides common reporting information for
+ * JSON reports and PDF exports.
+ */
 public class ReportMetadata {
 
     private ReportType reportType;
     private ReportPeriod period;
+
     private LocalDate startDate;
     private LocalDate endDate;
+
     private LocalDateTime generatedAt;
+
     private String timeZone;
     private String currency;
+
+    // =====================================================
+    // CONSTRUCTORS
+    // =====================================================
 
     public ReportMetadata() {
     }
@@ -26,8 +39,8 @@ public class ReportMetadata {
             LocalDate endDate,
             LocalDateTime generatedAt,
             String timeZone,
-            String currency
-    ) {
+            String currency) {
+
         this.reportType = reportType;
         this.period = period;
         this.startDate = startDate;
@@ -36,6 +49,10 @@ public class ReportMetadata {
         this.timeZone = timeZone;
         this.currency = currency;
     }
+
+    // =====================================================
+    // GETTERS AND SETTERS
+    // =====================================================
 
     public ReportType getReportType() {
         return reportType;
@@ -73,7 +90,9 @@ public class ReportMetadata {
         return generatedAt;
     }
 
-    public void setGeneratedAt(LocalDateTime generatedAt) {
+    public void setGeneratedAt(
+            LocalDateTime generatedAt) {
+
         this.generatedAt = generatedAt;
     }
 

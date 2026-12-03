@@ -2,6 +2,12 @@ package com.richcomes.garage.audit.dto;
 
 import java.time.LocalDateTime;
 
+/**
+ * Read-only API response representation
+ * of an audit log record.
+ *
+ * F4 - Cross-member audit logging integration.
+ */
 public class AuditLogResponse {
 
     private Long id;

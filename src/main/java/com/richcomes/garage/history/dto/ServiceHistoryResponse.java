@@ -2,6 +2,7 @@ package com.richcomes.garage.history.dto;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.UUID;
 import java.time.LocalDateTime;
 
 public class ServiceHistoryResponse {
@@ -12,7 +13,7 @@ public class ServiceHistoryResponse {
     private LocalDate serviceDate;
     private Integer odometer;
     private String summary;
-    private Long technicianId;
+    private UUID technicianId;
     private Long invoiceId;
     private BigDecimal totalCost;
     private LocalDate nextServiceDate;
@@ -70,11 +71,11 @@ public class ServiceHistoryResponse {
         this.summary = summary;
     }
 
-    public Long getTechnicianId() {
+    public UUID getTechnicianId() {
         return technicianId;
     }
 
-    public void setTechnicianId(Long technicianId) {
+    public void setTechnicianId(UUID technicianId) {
         this.technicianId = technicianId;
     }
 

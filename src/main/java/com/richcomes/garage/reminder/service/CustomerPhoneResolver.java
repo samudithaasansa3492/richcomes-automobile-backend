@@ -1,33 +1,57 @@
 package com.richcomes.garage.reminder.service;
 
 /**
- * Interface for resolving customer contact information with consent/verification checks.
+ * F2 Integration: Member 02 -> Member 06.
  *
- * Contract Requirements (Member 02):
- * - Customer entity must have: mobile (validated Sri Lankan format), email
- * - Customer entity SHOULD have (for production):
- *   - boolean smsConsent (default false)
- *   - boolean emailConsent (default false)
- *   - boolean mobileVerified (default false)
- *   - boolean emailVerified (default false)
- * - Resolver fails closed when consent/verification unavailable
- * - Never returns unverified or non-consenting contacts
+ * Resolves verified customer contact information
+ * with notification consent checks.
  *
- * Implementation: CustomerPhoneResolverImpl (uses Member 02's CustomerService)
+ * Required customer information:
+ *
+ * - Customer status
+ * - Mobile number
+ * - Email address
+ * - Mobile verification status
+ * - Email verification status
+ * - SMS consent
+ * - Email consent
+ *
+ * Consent and verification must default to false.
+ *
+ * Never returns unverified or non-consenting contacts.
+ * Unexpected system failures must propagate to the caller.
  */
 public interface CustomerPhoneResolver {
 
     /**
-     * Resolve verified SMS phone number for customer.
-     * Returns null if: customer not found, inactive, no mobile, invalid format,
-     * mobile not verified, or smsConsent=false.
+     * Resolves a verified SMS phone number.
+     *
+     * Returns null when:
+     * - Customer ID is invalid
+     * - Customer does not exist
+     * - Customer is inactive
+     * - Mobile number is missing or invalid
+     * - Mobile number is not verified
+     * - SMS consent is not provided
+     *
+     * @param customerId the customer identifier
+     * @return eligible mobile number or null
      */
     String phoneForCustomer(Long customerId);
 
     /**
-     * Resolve verified email for customer.
-     * Returns null if: customer not found, inactive, no email, invalid format,
-     * email not verified, or emailConsent=false.
+     * Resolves a verified email address.
+     *
+     * Returns null when:
+     * - Customer ID is invalid
+     * - Customer does not exist
+     * - Customer is inactive
+     * - Email address is missing or invalid
+     * - Email address is not verified
+     * - Email consent is not provided
+     *
+     * @param customerId the customer identifier
+     * @return eligible email address or null
      */
     String emailForCustomer(Long customerId);
 }

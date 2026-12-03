@@ -2,16 +2,31 @@ package com.richcomes.garage.report.dto;
 
 import java.math.BigDecimal;
 
+/**
+ * Member 06 - Reports and Analytics.
+ *
+ * Shared DTOs for dashboard charts,
+ * time-series analytics and chart segments.
+ */
 public class ChartSeriesDTO {
 
     private ChartSeriesDTO() {
     }
 
+    // =====================================================
+    // TIME SERIES DATA
+    // =====================================================
+
     public static class TimeSeriesPoint {
+
         private String label;
+
         private long jobsCount;
+
         private long appointmentsCount;
+
         private BigDecimal revenue;
+
         private BigDecimal procurementSpend;
 
         public TimeSeriesPoint() {
@@ -22,8 +37,8 @@ public class ChartSeriesDTO {
                 long jobsCount,
                 long appointmentsCount,
                 BigDecimal revenue,
-                BigDecimal procurementSpend
-        ) {
+                BigDecimal procurementSpend) {
+
             this.label = label;
             this.jobsCount = jobsCount;
             this.appointmentsCount = appointmentsCount;
@@ -51,7 +66,9 @@ public class ChartSeriesDTO {
             return appointmentsCount;
         }
 
-        public void setAppointmentsCount(long appointmentsCount) {
+        public void setAppointmentsCount(
+                long appointmentsCount) {
+
             this.appointmentsCount = appointmentsCount;
         }
 
@@ -67,15 +84,25 @@ public class ChartSeriesDTO {
             return procurementSpend;
         }
 
-        public void setProcurementSpend(BigDecimal procurementSpend) {
+        public void setProcurementSpend(
+                BigDecimal procurementSpend) {
+
             this.procurementSpend = procurementSpend;
         }
     }
 
+    // =====================================================
+    // CHART SEGMENT DATA
+    // =====================================================
+
     public static class ChartSegment {
+
         private String label;
+
         private long count;
+
         private BigDecimal value;
+
         private BigDecimal percentage;
 
         public ChartSegment() {
@@ -85,8 +112,8 @@ public class ChartSeriesDTO {
                 String label,
                 long count,
                 BigDecimal value,
-                BigDecimal percentage
-        ) {
+                BigDecimal percentage) {
+
             this.label = label;
             this.count = count;
             this.value = value;
@@ -121,7 +148,9 @@ public class ChartSeriesDTO {
             return percentage;
         }
 
-        public void setPercentage(BigDecimal percentage) {
+        public void setPercentage(
+                BigDecimal percentage) {
+
             this.percentage = percentage;
         }
     }

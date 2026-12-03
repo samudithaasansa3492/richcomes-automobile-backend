@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+         https://maven.apache.org/xsd/maven-4.0.0.xsd">
 
     <modelVersion>4.0.0</modelVersion>
+
+    <!-- Spring Boot Parent -->
 
     <parent>
         <groupId>org.springframework.boot</groupId>
@@ -12,12 +16,19 @@
         <relativePath/>
     </parent>
 
+    <!-- Project Information -->
+
     <groupId>com.richcomes</groupId>
     <artifactId>garage</artifactId>
     <version>0.0.1-SNAPSHOT</version>
 
     <name>garage</name>
-    <description>Richcomes Automobile Garage Management System</description>
+
+    <description>
+        Richcomes Automobile Garage Management System
+    </description>
+
+    <!-- Java Configuration -->
 
     <properties>
         <java.version>21</java.version>
@@ -25,82 +36,106 @@
 
     <dependencies>
 
-        <!-- Spring Web MVC -->
+        <!-- ============================================ -->
+        <!-- SPRING WEB MVC                               -->
+        <!-- ============================================ -->
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
 
-        <!-- Spring Data JPA / Hibernate -->
+        <!-- ============================================ -->
+        <!-- SPRING DATA JPA / HIBERNATE                  -->
+        <!-- ============================================ -->
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-jpa</artifactId>
         </dependency>
 
-        <dependency>
-            <groupId>com.github.librepdf</groupId>
-            <artifactId>openpdf</artifactId>
-            <version>2.0.3</version>
-        </dependency>
-        <!-- Bean Validation -->
+        <!-- ============================================ -->
+        <!-- BEAN VALIDATION                              -->
+        <!-- ============================================ -->
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
 
-        <!-- PostgreSQL JDBC Driver -->
+        <!-- ============================================ -->
+        <!-- POSTGRESQL DATABASE                          -->
+        <!-- ============================================ -->
+
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
             <scope>runtime</scope>
         </dependency>
 
-        <!-- Flyway Database Migration -->
+        <!-- ============================================ -->
+        <!-- FLYWAY DATABASE MIGRATION                    -->
+        <!-- ============================================ -->
 
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
+        </dependency>
 
-        <!-- Flyway Database Migration -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+        </dependency>
+
+        <!-- ============================================ -->
+        <!-- SPRING SECURITY                              -->
+        <!-- ============================================ -->
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+
+        <!-- JWT verification and signing -->
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
+        </dependency>
+
+        <!-- ============================================ -->
+        <!-- SHARED EMAIL - MEMBER 01 AND MEMBER 06       -->
+        <!-- ============================================ -->
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-mail</artifactId>
         </dependency>
 
-        <!-- Spring Security -->
+        <!-- ============================================ -->
+        <!-- PDF GENERATION                               -->
+        <!-- ============================================ -->
 
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-security</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-flyway</artifactId>
+            <groupId>com.github.librepdf</groupId>
+            <artifactId>openpdf</artifactId>
+            <version>2.0.3</version>
         </dependency>
 
-        <!-- JWT verification and signing; versions managed by Spring Boot -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-test</artifactId>
-            <scope>test</scope>
-        </dependency>
+        <!-- ============================================ -->
+        <!-- SWAGGER UI / OPENAPI                         -->
+        <!-- ============================================ -->
 
-        <!-- Flyway PostgreSQL Support -->
-        <dependency>
-            <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-database-postgresql</artifactId>
-        </dependency>
-
-        <!-- Swagger UI / OpenAPI -->
         <dependency>
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>3.2.0</version>
         </dependency>
 
-        <!-- Lombok -->
+        <!-- ============================================ -->
+        <!-- LOMBOK                                       -->
+        <!-- ============================================ -->
+
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
@@ -108,51 +143,91 @@
             <scope>provided</scope>
         </dependency>
 
-        <!-- H2 Database for Local Development -->
+        <!-- ============================================ -->
+        <!-- H2 DATABASE                                  -->
+        <!-- ============================================ -->
+
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
             <scope>runtime</scope>
         </dependency>
 
-        <!-- Spring Boot Testing -->
+        <!-- ============================================ -->
+        <!-- ACTUATOR HEALTH MONITORING                   -->
+        <!-- ============================================ -->
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <!-- ============================================ -->
+        <!-- TESTING DEPENDENCIES                         -->
+        <!-- ============================================ -->
+
+        <!-- JUnit, Mockito and Spring Boot testing -->
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
 
-        <!-- MVC Testing -->
+        <!-- Spring MVC Testing -->
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc-test</artifactId>
             <scope>test</scope>
         </dependency>
 
-        <!-- Validation Testing -->
+        <!-- Bean Validation Testing -->
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation-test</artifactId>
             <scope>test</scope>
         </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-actuator</artifactId>
-        </dependency>
 
+        <!-- Spring Security Testing -->
+
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
 
     </dependencies>
 
+    <!-- ================================================ -->
+    <!-- BUILD CONFIGURATION                              -->
+    <!-- ================================================ -->
+
     <build>
+
         <plugins>
+
             <plugin>
+
                 <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
+
+                <artifactId>
+                    spring-boot-maven-plugin
+                </artifactId>
+
                 <configuration>
-                    <mainClass>com.richcomes.garage.GarageApplication</mainClass>
+
+                    <mainClass>
+                        com.richcomes.garage.GarageApplication
+                    </mainClass>
+
                 </configuration>
+
             </plugin>
+
         </plugins>
+
     </build>
 
 </project>

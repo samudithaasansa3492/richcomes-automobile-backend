@@ -1,6 +1,7 @@
 package com.richcomes.garage.history.service;
 
 import com.richcomes.garage.audit.service.AuditLogService;
+import com.richcomes.garage.audit.service.SystemAuditActor;
 import com.richcomes.garage.history.dto.ServiceHistoryCreateRequest;
 import com.richcomes.garage.history.dto.ServiceHistoryResponse;
 import com.richcomes.garage.history.dto.ServiceHistoryUpdateRequest;
@@ -18,12 +19,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.UUID;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -34,6 +37,9 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class ServiceHistoryServiceTest {
+
+    private static final UUID TECHNICIAN_ID =
+            UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
 
     @Mock
     private ServiceHistoryRepository serviceHistoryRepository;
@@ -46,6 +52,9 @@ class ServiceHistoryServiceTest {
 
     @Mock
     private VehicleCustomerResolver vehicleCustomerResolver;
+
+    @Mock
+    private SystemAuditActor systemAuditActor;
 
     @InjectMocks
     private ServiceHistoryService serviceHistoryService;
@@ -61,7 +70,7 @@ class ServiceHistoryServiceTest {
         validCreateRequest.setServiceDate(LocalDate.of(2024, 1, 15));
         validCreateRequest.setOdometer(50000);
         validCreateRequest.setSummary("Regular service - oil change, filter replacement");
-        validCreateRequest.setTechnicianId(5L);
+        validCreateRequest.setTechnicianId(TECHNICIAN_ID);
         validCreateRequest.setInvoiceId(200L);
         validCreateRequest.setTotalCost(new BigDecimal("15000.00"));
         validCreateRequest.setNextServiceDate(LocalDate.of(2024, 7, 15));
@@ -76,7 +85,7 @@ class ServiceHistoryServiceTest {
         history.setServiceDate(LocalDate.of(2024, 1, 15));
         history.setOdometer(50000);
         history.setSummary("Regular service - oil change, filter replacement");
-        history.setTechnicianId(5L);
+        history.setTechnicianId(TECHNICIAN_ID);
         history.setInvoiceId(200L);
         history.setTotalCost(new BigDecimal("15000.00"));
         history.setNextServiceDate(LocalDate.of(2024, 7, 15));
@@ -104,10 +113,9 @@ class ServiceHistoryServiceTest {
 
     @Test
     void recordServiceHistory_withValidRequest_createsAndReturnsHistory() {
+        when(systemAuditActor.getId()).thenReturn(99L);
         when(serviceHistoryRepository.existsByJobId(100L)).thenReturn(false);
         when(serviceHistoryRepository.save(any(ServiceHistory.class))).thenReturn(savedHistory);
-        // Next service date far enough in future to allow reminder (>= 7 days from now)
-        lenient().when(vehicleCustomerResolver.resolveCustomerId(10L)).thenReturn(1L);
 
         ServiceHistoryResponse response = serviceHistoryService.recordServiceHistory(validCreateRequest);
 
@@ -116,7 +124,12 @@ class ServiceHistoryServiceTest {
         assertEquals(100L, response.getJobId());
         assertEquals(10L, response.getVehicleId());
         assertEquals(new BigDecimal("15000.00"), response.getTotalCost());
-        verify(serviceHistoryRepository).save(any(ServiceHistory.class));
+        verify(serviceHistoryRepository).save(argThat(history ->
+                history.getJobId().equals(100L) && history.getVehicleId().equals(10L)
+                && java.util.Objects.equals(history.getOdometer(), 50000)));
+        verify(auditLogService).logEvent(eq(99L), eq("CREATE"), eq("SERVICE_HISTORY"),
+                eq(1L), isNull(), anyString(), eq("Service history created from job completion"), isNull());
+        verifyNoInteractions(serviceReminderService);
     }
 
     @Test
@@ -175,6 +188,7 @@ class ServiceHistoryServiceTest {
 
     @Test
     void recordServiceHistory_withDuplicateJobId_throwsConflict() {
+        when(systemAuditActor.getId()).thenReturn(99L);
         when(serviceHistoryRepository.existsByJobId(100L)).thenReturn(true);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
@@ -193,11 +207,12 @@ class ServiceHistoryServiceTest {
                 () -> serviceHistoryService.recordServiceHistory(validCreateRequest));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
-        assertTrue(ex.getReason().contains("Next service date cannot be earlier"));
+        assertTrue(ex.getReason().contains("Next service date must be after service date"));
     }
 
     @Test
     void recordServiceHistory_withNextServiceDateAllowingReminder_generatesReminder() {
+        when(systemAuditActor.getId()).thenReturn(99L);
         // Use a date far in the future to ensure reminder is generated
         ServiceHistoryCreateRequest request = new ServiceHistoryCreateRequest();
         request.setJobId(200L);
@@ -205,7 +220,7 @@ class ServiceHistoryServiceTest {
         request.setServiceDate(LocalDate.of(2024, 1, 15));
         request.setOdometer(50000);
         request.setSummary("Regular service");
-        request.setTechnicianId(5L);
+        request.setTechnicianId(TECHNICIAN_ID);
         request.setInvoiceId(200L);
         request.setTotalCost(new BigDecimal("15000.00"));
         request.setNextServiceDate(LocalDate.now().plusMonths(6)); // Far enough for reminder
@@ -244,7 +259,9 @@ class ServiceHistoryServiceTest {
 
     @Test
     void recordServiceHistory_withNextServiceDateTooSoon_skipsReminderGeneration() {
+        when(systemAuditActor.getId()).thenReturn(99L);
         validCreateRequest.setNextServiceDate(LocalDate.now().plusDays(3));
+        savedHistory.setNextServiceDate(validCreateRequest.getNextServiceDate());
 
         when(serviceHistoryRepository.existsByJobId(100L)).thenReturn(false);
         when(serviceHistoryRepository.save(any(ServiceHistory.class))).thenReturn(savedHistory);
@@ -256,7 +273,9 @@ class ServiceHistoryServiceTest {
 
     @Test
     void recordServiceHistory_withNullNextServiceDate_skipsReminderGeneration() {
+        when(systemAuditActor.getId()).thenReturn(99L);
         validCreateRequest.setNextServiceDate(null);
+        savedHistory.setNextServiceDate(null);
 
         when(serviceHistoryRepository.existsByJobId(100L)).thenReturn(false);
         when(serviceHistoryRepository.save(any(ServiceHistory.class))).thenReturn(savedHistory);
@@ -268,6 +287,7 @@ class ServiceHistoryServiceTest {
 
     @Test
     void recordServiceHistory_withResolverReturningNullCustomer_throwsUnprocessableEntity() {
+        when(systemAuditActor.getId()).thenReturn(99L);
         // Use a date far in the future to trigger reminder logic
         ServiceHistoryCreateRequest request = new ServiceHistoryCreateRequest();
         request.setJobId(300L);
@@ -275,7 +295,7 @@ class ServiceHistoryServiceTest {
         request.setServiceDate(LocalDate.of(2024, 1, 15));
         request.setOdometer(50000);
         request.setSummary("Regular service");
-        request.setTechnicianId(5L);
+        request.setTechnicianId(TECHNICIAN_ID);
         request.setInvoiceId(200L);
         request.setTotalCost(new BigDecimal("15000.00"));
         request.setNextServiceDate(LocalDate.now().plusMonths(6));
@@ -419,13 +439,21 @@ class ServiceHistoryServiceTest {
 
     @Test
     void getServiceHistoryByTechnician_returnsList() {
-        when(serviceHistoryRepository.findByTechnicianIdOrderByServiceDateDesc(5L))
+        when(serviceHistoryRepository.findByTechnicianIdOrderByServiceDateDesc(TECHNICIAN_ID))
                 .thenReturn(List.of(savedHistory));
 
-        List<ServiceHistoryResponse> response = serviceHistoryService.getServiceHistoryByTechnician(5L);
+        List<ServiceHistoryResponse> response = serviceHistoryService.getServiceHistoryByTechnician(TECHNICIAN_ID);
 
         assertEquals(1, response.size());
-        assertEquals(5L, response.getFirst().getTechnicianId());
+        assertEquals(TECHNICIAN_ID, response.getFirst().getTechnicianId());
+    }
+
+    @Test
+    void getServiceHistoryByTechnician_withNullId_throwsBadRequest() {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> serviceHistoryService.getServiceHistoryByTechnician(null));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verifyNoInteractions(serviceHistoryRepository);
     }
 
     // =====================================================
@@ -499,7 +527,7 @@ class ServiceHistoryServiceTest {
                 () -> serviceHistoryService.updateServiceHistory(1L, request, 1L, "Reason", "192.168.1.1"));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
-        assertEquals("Summary cannot be blank", ex.getReason());
+        assertEquals("Service summary is required", ex.getReason());
     }
 
     @Test
@@ -513,7 +541,7 @@ class ServiceHistoryServiceTest {
                 () -> serviceHistoryService.updateServiceHistory(1L, request, 1L, "Reason", "192.168.1.1"));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
-        assertTrue(ex.getReason().contains("Next service date cannot be"));
+        assertTrue(ex.getReason().contains("Next service date must be after service date"));
     }
 
     @Test
@@ -562,7 +590,8 @@ class ServiceHistoryServiceTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         assertEquals("No service history changes were provided", ex.getReason());
-        verify(auditLogService, never()).logEvent(anyLong(), anyString(), anyString(), anyLong(), anyString(), anyString(), anyString(), anyString());
+        verifyNoInteractions(auditLogService, serviceReminderService);
+        verify(serviceHistoryRepository, never()).save(any());
     }
 
     @Test
@@ -617,11 +646,126 @@ class ServiceHistoryServiceTest {
         assertEquals(LocalDate.of(2024, 1, 15), response.getServiceDate());
         assertEquals(50000, response.getOdometer());
         assertEquals("Regular service - oil change, filter replacement", response.getSummary());
-        assertEquals(5L, response.getTechnicianId());
+        assertEquals(TECHNICIAN_ID, response.getTechnicianId());
         assertEquals(200L, response.getInvoiceId());
         assertEquals(new BigDecimal("15000.00"), response.getTotalCost());
         assertEquals(LocalDate.of(2024, 7, 15), response.getNextServiceDate());
         assertNotNull(response.getCreatedAt());
         assertNotNull(response.getUpdatedAt());
+    }
+
+    // Additional F1/F4 and input validation tests.
+    @Test
+    void manualCreate_usesAuthenticatedActor() {
+        when(serviceHistoryRepository.save(any(ServiceHistory.class))).thenReturn(savedHistory);
+        serviceHistoryService.recordServiceHistory(validCreateRequest, 7L, "192.168.1.2");
+        verify(auditLogService).logEvent(eq(7L), eq("CREATE"), eq("SERVICE_HISTORY"),
+                eq(1L), isNull(), anyString(), eq("Service history created manually"), eq("192.168.1.2"));
+        verifyNoInteractions(systemAuditActor, serviceReminderService);
+    }
+
+    @Test
+    void automaticCreate_missingSystemActorStopsBeforePersistence() {
+        when(systemAuditActor.getId()).thenThrow(new IllegalStateException("Approved system audit actor required"));
+        assertThrows(IllegalStateException.class, () -> serviceHistoryService.recordServiceHistory(validCreateRequest));
+        verifyNoInteractions(serviceHistoryRepository, auditLogService, serviceReminderService);
+    }
+
+    @Test
+    void manualCreate_rejectsInvalidActor() {
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+                () -> serviceHistoryService.recordServiceHistory(validCreateRequest, 0L, null)).getStatusCode());
+        verifyNoInteractions(systemAuditActor, serviceHistoryRepository, auditLogService, serviceReminderService);
+    }
+
+    @Test
+    void findExistingHistoryByJobId_returnsExistingHistory() {
+        when(serviceHistoryRepository.findByJobId(100L)).thenReturn(Optional.of(savedHistory));
+        assertEquals(1L, serviceHistoryService.findExistingHistoryByJobId(100L).orElseThrow().getId());
+        verifyNoInteractions(auditLogService, serviceReminderService, systemAuditActor);
+    }
+
+    @Test
+    void findExistingHistoryByJobId_returnsEmptyWhenMissing() {
+        when(serviceHistoryRepository.findByJobId(999L)).thenReturn(Optional.empty());
+        assertTrue(serviceHistoryService.findExistingHistoryByJobId(999L).isEmpty());
+    }
+
+    @Test
+    void findExistingHistoryByJobId_rejectsInvalidId() {
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+                () -> serviceHistoryService.findExistingHistoryByJobId(0L)).getStatusCode());
+        verifyNoInteractions(serviceHistoryRepository);
+    }
+
+    @Test
+    void create_rejectsNegativeOdometer() {
+        validCreateRequest.setOdometer(-1);
+        assertInvalidCreate("Odometer must be zero or greater");
+    }
+
+    @Test
+    void create_rejectsMissingTechnician() {
+        validCreateRequest.setTechnicianId(null);
+        assertInvalidCreate("Technician ID is required");
+    }
+
+    @Test
+    void create_rejectsInvalidInvoice() {
+        validCreateRequest.setInvoiceId(0L);
+        assertInvalidCreate("Invoice ID must be positive");
+    }
+
+    @Test
+    void create_rejectsNegativeCost() {
+        validCreateRequest.setTotalCost(new BigDecimal("-0.01"));
+        assertInvalidCreate("Total cost must be zero or greater");
+    }
+
+    @Test
+    void create_rejectsExcessiveCost() {
+        validCreateRequest.setTotalCost(new BigDecimal("10000000000.00"));
+        assertInvalidCreate("Total cost exceeds the maximum supported value");
+    }
+
+    @Test
+    void create_rejectsExcessiveDecimalPlaces() {
+        validCreateRequest.setTotalCost(new BigDecimal("1.001"));
+        assertInvalidCreate("Total cost cannot exceed two decimal places");
+    }
+
+    @Test
+    void create_rejectsSameNextServiceDate() {
+        validCreateRequest.setNextServiceDate(validCreateRequest.getServiceDate());
+        assertInvalidCreate("Next service date must be after service date");
+    }
+
+    @Test
+    void getAllServiceHistories_usesStableSort() {
+        when(serviceHistoryRepository.findAll(any(Pageable.class))).thenReturn(Page.empty());
+        serviceHistoryService.getAllServiceHistories(1, 20);
+        verify(serviceHistoryRepository).findAll(PageRequest.of(1, 20,
+                Sort.by(Sort.Direction.DESC, "serviceDate", "id")));
+    }
+
+    @Test
+    void update_rejectsInvalidCostBeforeMutatingEntity() {
+        ServiceHistoryUpdateRequest request = new ServiceHistoryUpdateRequest();
+        request.setOdometer(55000);
+        request.setTotalCost(new BigDecimal("-1.00"));
+        when(serviceHistoryRepository.findById(1L)).thenReturn(Optional.of(savedHistory));
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+                () -> serviceHistoryService.updateServiceHistory(1L, request, 1L, "Correction", null)).getStatusCode());
+        assertEquals(50000, savedHistory.getOdometer());
+        verify(serviceHistoryRepository, never()).save(any());
+        verifyNoInteractions(auditLogService, serviceReminderService);
+    }
+
+    private void assertInvalidCreate(String expectedReason) {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> serviceHistoryService.recordServiceHistory(validCreateRequest));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertEquals(expectedReason, ex.getReason());
+        verifyNoInteractions(systemAuditActor, serviceHistoryRepository, auditLogService, serviceReminderService);
     }
 }

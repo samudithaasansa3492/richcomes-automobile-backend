@@ -11,17 +11,24 @@ import org.springframework.stereotype.Repository;
 import java.util.Optional;
 
 @Repository
-public interface ServiceJobRepository extends JpaRepository<ServiceJob, Long> {
+public interface ServiceJobRepository
+        extends JpaRepository<ServiceJob, Long> {
 
     Optional<ServiceJob> findByJobNo(String jobNo);
 
-
     boolean existsByAppointmentId(Long appointmentId);
+
+    ServiceJob findTopByOrderByIdDesc();
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT job FROM ServiceJob job WHERE job.id = :id")
     Optional<ServiceJob> findByIdForUpdate(@Param("id") Long id);
 
-    ServiceJob findTopByOrderByIdDesc();
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT job
+            FROM ServiceJob job
+            WHERE job.id = :id
+            """)
+    Optional<ServiceJob> findLockedById(@Param("id") Long id);
 }
-
