@@ -502,6 +502,116 @@ class CashierPermissionPostgresIT {
         }
     }
 
+
+    @Test
+    @Order(7)
+    void auditConstraintFailureRollsBackStatusRevocation() throws Exception {
+        assertIsolatedPostgres();
+        var owner = createOwnerFixture();
+        try {
+            var actor = AccountPrincipal.from(accounts.findOneById(owner.id()).orElseThrow());
+            var tx = new TransactionTemplate(transactions);
+            var fixture = createStatusFixture(owner.id(), tx);
+            String bearer = "Bearer " + tokenService.issue(fixture.accountId(), fixture.version()).accessToken();
+
+            // Transaction-local test-only constraint on the disposable fixture.
+            // PostgreSQL transactional DDL rolls it back with the failed INSERT.
+            var failure = assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                    () -> tx.executeWithoutResult(status -> {
+                        sql.execute("SET LOCAL lock_timeout = '5s'");
+                        sql.execute("ALTER TABLE garage.security_audit_events ADD CONSTRAINT "
+                                + "test_status_audit_rejection CHECK (target_id <> " + fixture.accountId()
+                                + " OR event_code <> 'CUSTOMER_SUSPENSION_TOKENS_REVOKED') NOT VALID");
+                        var customer = customers.lockById(fixture.customerId()).orElseThrow();
+                        statusSecurity.revokeForCustomerSuspension(customer, actor);
+                        customer.setStatus(com.richcomes.garage.customer.enums.CustomerStatus.SUSPENDED);
+                    }));
+            assertTrue(hasAuditCheckViolation(failure), "Expected the injected PostgreSQL check violation");
+            assertEquals(0, sql.queryForObject("""
+                    SELECT count(*) FROM pg_constraint
+                    WHERE conrelid='garage.security_audit_events'::regclass
+                      AND conname='test_status_audit_rejection'
+                    """, Integer.class));
+            assertStatusState(fixture, "ACTIVE", fixture.version(), 1, 0, 0);
+            mvc.perform(get("/api/customer/me").header("Authorization", bearer)).andExpect(status().isOk());
+        } finally {
+            sql.update("UPDATE garage.user_accounts SET enabled=false WHERE id=?", owner.id());
+        }
+    }
+
+    private static boolean hasAuditCheckViolation(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.sql.SQLException sqlFailure
+                    && "23514".equals(sqlFailure.getSQLState())
+                    && sqlFailure.getMessage().contains("test_status_audit_rejection")) return true;
+        }
+        return false;
+    }
+
+    @Test
+    @Order(8)
+    void concurrentReactivationWaitsForCustomerLockAndRevokesExactlyOnce() throws Exception {
+        assertIsolatedPostgres();
+        var owner = createOwnerFixture();
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var actor = AccountPrincipal.from(accounts.findOneById(owner.id()).orElseThrow());
+            var tx = new TransactionTemplate(transactions);
+            tx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+            var fixture = createStatusFixture(owner.id(), tx);
+            String old = "Bearer " + tokenService.issue(fixture.accountId(), fixture.version()).accessToken();
+            tx.executeWithoutResult(status -> customers.lockById(fixture.customerId()).orElseThrow()
+                    .setStatus(com.richcomes.garage.customer.enums.CustomerStatus.SUSPENDED));
+            var contenderPid = new CompletableFuture<Integer>();
+
+            // Hold a real row lock in the first transaction. The contender must
+            // demonstrably wait on its backend before the first transaction commits.
+            Future<?> contender = tx.execute(status -> {
+                var customer = customers.lockById(fixture.customerId()).orElseThrow();
+                int holderPid = sql.queryForObject("SELECT pg_backend_pid()", Integer.class);
+                Future<?> work = executor.submit(() -> tx.executeWithoutResult(other -> {
+                    sql.execute("SET LOCAL lock_timeout = '15s'");
+                    sql.execute("SET LOCAL statement_timeout = '20s'");
+                    contenderPid.complete(sql.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    var locked = customers.lockById(fixture.customerId()).orElseThrow();
+                    assertEquals(com.richcomes.garage.customer.enums.CustomerStatus.ACTIVE, locked.getStatus());
+                    statusSecurity.revokeForCustomerReactivation(locked, actor);
+                }));
+                try {
+                    int pid = contenderPid.get(5, TimeUnit.SECONDS);
+                    assertNotEquals(holderPid, pid);
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                    boolean waiting = false;
+                    while (System.nanoTime() < deadline) {
+                        waiting = Boolean.TRUE.equals(sql.queryForObject(
+                                "SELECT ? = ANY(pg_blocking_pids(?))", Boolean.class, holderPid, pid));
+                        if (waiting) break;
+                        Thread.sleep(25);
+                    }
+                    assertTrue(waiting, "Contender never demonstrated a real PostgreSQL lock wait");
+                    statusSecurity.revokeForCustomerReactivation(customer, actor);
+                    customer.setStatus(com.richcomes.garage.customer.enums.CustomerStatus.ACTIVE);
+                    return work;
+                } catch (InterruptedException failure) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(failure);
+                } catch (ExecutionException | TimeoutException failure) {
+                    throw new AssertionError(failure);
+                }
+            });
+            assertNotNull(contender);
+            contender.get(25, TimeUnit.SECONDS);
+            assertStatusState(fixture, "ACTIVE", fixture.version() + 1, 0, 0, 1);
+            mvc.perform(get("/api/customer/me").header("Authorization", old)).andExpect(status().isUnauthorized());
+            String fresh = "Bearer " + tokenService.issue(fixture.accountId(), fixture.version() + 1).accessToken();
+            mvc.perform(get("/api/customer/me").header("Authorization", fresh)).andExpect(status().isOk());
+        } finally {
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(25, TimeUnit.SECONDS));
+            sql.update("UPDATE garage.user_accounts SET enabled=false WHERE id=?", owner.id());
+        }
+    }
+
     private ContactFixture createStatusFixture(Long ownerId, TransactionTemplate tx) {
         return java.util.Objects.requireNonNull(tx.execute(status -> {
             var customer = new com.richcomes.garage.customer.entity.Customer();
