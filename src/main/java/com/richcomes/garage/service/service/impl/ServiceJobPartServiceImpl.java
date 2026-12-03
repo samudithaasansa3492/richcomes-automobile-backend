@@ -36,7 +36,17 @@ public class ServiceJobPartServiceImpl
         implements ServiceJobPartService {
 
     private static final BigDecimal ZERO = BigDecimal.ZERO;
+    private void validateJobStatus(ServiceJob job) {
 
+        if (job.getStatus() != ServiceJob.JobStatus.PENDING
+                && job.getStatus() != ServiceJob.JobStatus.IN_PROGRESS) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Parts can only be modified for PENDING or IN_PROGRESS jobs"
+            );
+        }
+    }
     private final ServiceJobPartRepository repository;
     private final ServiceJobRepository jobRepository;
     private final StockItemRepository stockItemRepository;
@@ -89,35 +99,7 @@ public class ServiceJobPartServiceImpl
         return dto;
     }
 
-    // DTO TO ENTITY
-    private ServiceJobPart convertToEntity(
-            ServiceJobPartDTO dto) {
 
-        ServiceJobPart entity = new ServiceJobPart();
-
-        if (dto.getServiceJobId() != null) {
-
-            ServiceJob job = jobRepository
-                    .findById(dto.getServiceJobId())
-                    .orElseThrow(() ->
-                            new ResponseStatusException(
-                                    HttpStatus.NOT_FOUND,
-                                    "Job not found with id: "
-                                            + dto.getServiceJobId()
-                            )
-                    );
-
-            entity.setServiceJob(job);
-        }
-
-        entity.setPartId(dto.getPartId());
-        // Store is assigned by addJobPart after validating the selected store.
-        entity.setQuantity(dto.getQuantity());
-        entity.setUnitPrice(dto.getUnitPrice());
-        entity.setTotalAmount(dto.getTotalAmount());
-
-        return entity;
-    }
 
     // VALIDATE POSITIVE DECIMAL QUANTITY
     private BigDecimal validateQuantity(Double quantity) {
@@ -226,7 +208,17 @@ public class ServiceJobPartServiceImpl
                     "Part ID must be empty when adding a new job part"
             );
         }
+        // Lock the Job Card before modifying inventory.
+        ServiceJob job = jobRepository
+                .findLockedById(jobPartDTO.getServiceJobId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Job not found with id: "
+                                + jobPartDTO.getServiceJobId()
+                ));
 
+// Prevent stock modifications for finalized jobs.
+        validateJobStatus(job);
         BigDecimal quantity =
                 validateQuantity(jobPartDTO.getQuantity());
 
@@ -317,8 +309,13 @@ public class ServiceJobPartServiceImpl
         BigDecimal storeAfter = storeBefore.subtract(quantity);
         BigDecimal after = before.subtract(quantity);
 
-        ServiceJobPart entity =
-                convertToEntity(jobPartDTO);
+        ServiceJobPart entity = new ServiceJobPart();
+
+        entity.setServiceJob(job);
+        entity.setPartId(jobPartDTO.getPartId());
+        entity.setQuantity(jobPartDTO.getQuantity());
+        entity.setUnitPrice(jobPartDTO.getUnitPrice());
+        entity.setTotalAmount(jobPartDTO.getTotalAmount());
 
         entity.setStoreLocation(store);
         ServiceJobPart saved =
@@ -369,6 +366,78 @@ public class ServiceJobPartServiceImpl
                 .collect(Collectors.toList());
     }
 
+    @Override
+    @Transactional
+    public void validateStockFinalization(Long jobId) {
+
+        ServiceJob job = jobRepository.findLockedById(jobId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Job not found"
+                ));
+
+        List<ServiceJobPart> parts =
+                repository.findByServiceJobId(job.getId());
+
+        for (ServiceJobPart part : parts) {
+
+            BigDecimal expectedQuantity =
+                    validateQuantity(part.getQuantity());
+
+            if (part.getId() == null
+                    || part.getPartId() == null
+                    || part.getStoreLocation() == null
+                    || part.getStoreLocation().getId() == null) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Job part has missing stock information"
+                );
+            }
+
+            List<StockTransaction> transactions =
+                    transactionRepository
+                            .findByReferenceTypeAndReferenceId(
+                                    "JOB_PART", part.getId());
+
+            if (transactions.size() != 1) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Missing or unexpected stock transactions for job part: "
+                                + part.getId()
+                );
+            }
+
+            StockTransaction transaction = transactions.get(0);
+
+            if (transaction.getTransactionType()
+                    != StockTransactionType.STOCK_OUT
+                    || transaction.getStockItem() == null
+                    || !part.getPartId().equals(
+                    transaction.getStockItem().getId())
+                    || transaction.getStoreLocation() == null
+                    || !part.getStoreLocation().getId().equals(
+                    transaction.getStoreLocation().getId())
+                    || transaction.getQuantity() == null
+                    || expectedQuantity.compareTo(
+                    transaction.getQuantity()) != 0
+                    || transaction.getQuantityBefore() == null
+                    || transaction.getQuantityAfter() == null
+                    || transaction.getQuantityAfter().compareTo(ZERO) < 0
+                    || transaction.getQuantityBefore()
+                    .subtract(expectedQuantity)
+                    .compareTo(transaction.getQuantityAfter()) != 0) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Invalid stock deduction for job part: "
+                                + part.getId()
+                );
+            }
+        }
+    }
+
+
     // REMOVE JOB PART AND RESTORE STOCK
     @Override
     @Transactional
@@ -381,6 +450,22 @@ public class ServiceJobPartServiceImpl
                     "Valid job part ID is required"
             );
         }
+        // Identify the parent Job Card.
+        Long jobId = repository.findServiceJobIdByPartId(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Job part not found"
+                ));
+
+// Lock the Job Card before locking the job part.
+        ServiceJob job = jobRepository.findLockedById(jobId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Job not found"
+                ));
+
+// Prevent stock modifications for finalized jobs.
+        validateJobStatus(job);
 
         // Lock job part to prevent duplicate restoration.
         ServiceJobPart jobPart = entityManager.find(
@@ -394,6 +479,15 @@ public class ServiceJobPartServiceImpl
             throw new ResponseStatusException(
                     HttpStatus.NOT_FOUND,
                     "Job part not found"
+            );
+        }
+        // Recheck the parent Job Card after acquiring the lock.
+        if (jobPart.getServiceJob() == null
+                || !jobId.equals(jobPart.getServiceJob().getId())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Job part association changed during stock restoration"
             );
         }
 

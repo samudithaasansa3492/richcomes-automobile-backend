@@ -12,7 +12,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
+import com.richcomes.garage.service.service.ServiceJobPartService;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -28,15 +28,21 @@ public class ServiceJobServiceImpl implements ServiceJobService {
     private final ServiceJobRepository repository;
     private final VehicleService vehicleService;
     private final JobCompletionHistoryAdapter historyAdapter;
+    private final ServiceJobPartService jobPartService;
 
     @Autowired
-    public ServiceJobServiceImpl(ServiceJobRepository repository,
-                                 VehicleService vehicleService,
-                                 JobCompletionHistoryAdapter historyAdapter) {
+    public ServiceJobServiceImpl(
+            ServiceJobRepository repository,
+            VehicleService vehicleService,
+            JobCompletionHistoryAdapter historyAdapter,
+            ServiceJobPartService jobPartService) {
+
         this.repository = repository;
         this.vehicleService = vehicleService;
         this.historyAdapter = historyAdapter;
+        this.jobPartService = jobPartService;
     }
+
 
     private ServiceJobDTO convertToDTO(ServiceJob entity) {
         ServiceJobDTO dto = new ServiceJobDTO();
@@ -133,9 +139,14 @@ public class ServiceJobServiceImpl implements ServiceJobService {
     @Override
     @Transactional
     public ServiceJobDTO updateJobStatus(Long id, ServiceJob.JobStatus status) {
-        ServiceJob existing = repository.findById(id)
+        ServiceJob existing = repository.findLockedById(id)
                 .orElseThrow(() -> new RuntimeException("Job not found with id: " + id));
+        // Validate existing stock deductions before job completion.
+        if (status == ServiceJob.JobStatus.COMPLETED
+                && existing.getStatus() != ServiceJob.JobStatus.COMPLETED) {
 
+            jobPartService.validateStockFinalization(id);
+        }
         existing.setStatus(status);
         if (status == ServiceJob.JobStatus.COMPLETED) {
             existing.setActualCompletionDate(LocalDateTime.now());
