@@ -51,23 +51,47 @@ public class CustomerSuspensionSecurityService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void revokeForCustomerSuspension(Customer lockedCustomer, AccountPrincipal actor) {
+        requireAuthorizedLockedCustomer(lockedCustomer, actor);
+        if (lockedCustomer.getStatus() == CustomerStatus.SUSPENDED) return;
+        if (lockedCustomer.getStatus() != CustomerStatus.ACTIVE) {
+            throw new IllegalStateException("Invalid customer status for suspension");
+        }
+        revokeLinkedCredentials(lockedCustomer, actor, "CUSTOMER_SUSPENSION_TOKENS_REVOKED");
+    }
+
+    /**
+     * Proposal: revoke on EVERY genuine SUSPENDED -> ACTIVE transition,
+     * including legacy suspensions that never incremented credential_version.
+     * Invoke BEFORE changing status, under the same customer write lock and
+     * transaction as the required business audit. This does not activate the
+     * customer/account itself. Repeating after ACTIVE is a no-op.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void revokeForCustomerReactivation(Customer lockedCustomer, AccountPrincipal actor) {
+        requireAuthorizedLockedCustomer(lockedCustomer, actor);
+        if (lockedCustomer.getStatus() == CustomerStatus.ACTIVE) return;
+        if (lockedCustomer.getStatus() != CustomerStatus.SUSPENDED) {
+            throw new IllegalStateException("Invalid customer status for reactivation");
+        }
+        revokeLinkedCredentials(lockedCustomer, actor, "CUSTOMER_REACTIVATION_TOKENS_REVOKED");
+    }
+
+    private void requireAuthorizedLockedCustomer(Customer lockedCustomer, AccountPrincipal actor) {
         if (actor == null || actor.accountId() == null || actor.accountId() <= 0
                 || actor.customerId() != null || !actor.roles().contains("OWNER")
                 || actor.roles().contains("ADMIN") || actor.roles().contains("CUSTOMER")
                 || !actor.permissions().contains("customer:manage")) {
-            throw new AccessDeniedException("Authorized OWNER required for customer suspension");
+            throw new AccessDeniedException("Authorized OWNER required for customer status security");
         }
         if (lockedCustomer == null || lockedCustomer.getId() == null
                 || lockedCustomer.getId() <= 0 || !entityManager.contains(lockedCustomer)
                 || !Set.of(LockModeType.PESSIMISTIC_WRITE, LockModeType.PESSIMISTIC_FORCE_INCREMENT)
                         .contains(entityManager.getLockMode(lockedCustomer))) {
-            throw new IllegalStateException("Customer suspension requires a managed write-locked customer");
+            throw new IllegalStateException("Customer status security requires a managed write-locked customer");
         }
-        if (lockedCustomer.getStatus() == CustomerStatus.SUSPENDED) return;
-        if (lockedCustomer.getStatus() != CustomerStatus.ACTIVE) {
-            throw new IllegalStateException("Invalid customer status for suspension");
-        }
+    }
 
+    private void revokeLinkedCredentials(Customer lockedCustomer, AccountPrincipal actor, String eventCode) {
         accounts.lockByCustomerId(lockedCustomer.getId()).ifPresent(account -> {
             // A previous read in this transaction may have cached account state.
             entityManager.refresh(account, LockModeType.PESSIMISTIC_WRITE);
@@ -83,7 +107,7 @@ public class CustomerSuspensionSecurityService {
             challenges.deleteByAccountId(account.getId());
             challenges.flush();
             audit.saveAndFlush(new SecurityAuditEvent(actor.accountId(), account.getId(),
-                    "CUSTOMER_SUSPENSION_TOKENS_REVOKED", clock.instant()));
+                    eventCode, clock.instant()));
         });
     }
 }
