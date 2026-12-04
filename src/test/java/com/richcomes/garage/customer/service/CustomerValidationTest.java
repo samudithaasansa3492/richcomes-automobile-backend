@@ -9,7 +9,7 @@ import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.customer.enums.CustomerStatus;
 import com.richcomes.garage.customer.enums.CustomerType;
 import com.richcomes.garage.customer.repository.CustomerRepository;
-
+import com.richcomes.garage.auth.service.CustomerSuspensionSecurityService;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
@@ -47,6 +47,9 @@ class CustomerValidationTest {
 
     @Mock
     private CustomerContactSecurityService contactSecurity;
+
+    @Mock
+    private CustomerSuspensionSecurityService suspensionSecurity;
 
     @InjectMocks
     private CustomerService customerService;
@@ -368,22 +371,32 @@ class CustomerValidationTest {
 
         Customer customer = existingCustomer(CustomerStatus.ACTIVE);
 
+        AccountPrincipal actor = new AccountPrincipal(
+                51L,
+                null,
+                "owner.one",
+                Set.of("OWNER"),
+                Set.of("customer:manage")
+        );
+
         when(customerRepository.lockById(10L))
                 .thenReturn(Optional.of(customer));
 
         when(customerRepository.save(customer))
                 .thenReturn(customer);
 
-        var response = customerService.suspendCustomer(10L);
+        var response = customerService.suspendCustomer(10L, actor);
 
-        assertEquals(
-                CustomerStatus.SUSPENDED,
-                response.getStatus()
-        );
+        assertEquals(CustomerStatus.SUSPENDED, response.getStatus());
 
-        var repositoryOrder = inOrder(customerRepository);
-        repositoryOrder.verify(customerRepository).lockById(10L);
-        repositoryOrder.verify(customerRepository).save(customer);
+        var order = inOrder(customerRepository, suspensionSecurity);
+
+        order.verify(customerRepository).lockById(10L);
+
+        order.verify(suspensionSecurity)
+                .revokeForCustomerSuspension(customer, actor);
+
+        order.verify(customerRepository).save(customer);
     }
 
     @Test

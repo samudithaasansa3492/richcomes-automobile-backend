@@ -12,7 +12,7 @@ import com.richcomes.garage.customer.enums.CustomerType;
 import com.richcomes.garage.customer.repository.CustomerRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.hibernate.exception.ConstraintViolationException;
-
+import com.richcomes.garage.auth.service.CustomerSuspensionSecurityService;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
@@ -31,13 +31,16 @@ public class CustomerService {
 
     private final CustomerRepository customerRepository;
     private final CustomerContactSecurityService contactSecurity;
+    private final CustomerSuspensionSecurityService suspensionSecurity;
 
     public CustomerService(
             CustomerRepository customerRepository,
-            CustomerContactSecurityService contactSecurity) {
+            CustomerContactSecurityService contactSecurity,
+            CustomerSuspensionSecurityService suspensionSecurity) {
 
         this.customerRepository = customerRepository;
         this.contactSecurity = contactSecurity;
+        this.suspensionSecurity = suspensionSecurity;
     }
 
     public CustomerResponse createCustomer(CustomerCreateRequest request) {
@@ -321,10 +324,42 @@ public class CustomerService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public CustomerResponse suspendCustomer(Long id) {
+    public CustomerResponse suspendCustomer(
+            Long id,
+            AccountPrincipal actor) {
 
+        // 1. Authorize the authenticated OWNER
+        if (actor == null
+                || actor.accountId() == null
+                || actor.accountId() <= 0
+                || actor.customerId() != null
+                || actor.roles() == null
+                || !actor.roles().contains("OWNER")
+                || actor.roles().contains("ADMIN")
+                || actor.roles().contains("CUSTOMER")
+                || actor.permissions() == null
+                || !actor.permissions().contains("customer:manage")) {
+
+            throw new AccessDeniedException(
+                    "Authorized OWNER required for customer suspension"
+            );
+        }
+
+        // 2. Lock the customer
         Customer customer = lockCustomerById(id);
 
+        // 3. Prevent repeated suspension
+        if (customer.getStatus() == CustomerStatus.SUSPENDED) {
+            return mapToResponse(customer);
+        }
+
+        // 4. Permanently revoke existing JWTs
+        suspensionSecurity.revokeForCustomerSuspension(
+                customer,
+                actor
+        );
+
+        // 5. Update customer status
         customer.setStatus(CustomerStatus.SUSPENDED);
 
         Customer updatedCustomer = customerRepository.save(customer);

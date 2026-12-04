@@ -14,9 +14,10 @@ import com.richcomes.garage.auth.config.SecurityConfig;
 import com.richcomes.garage.auth.security.AccountJwtAuthenticationConverter;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-
+import com.richcomes.garage.auth.security.AccountPrincipal;
+import java.util.Set;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.util.List;
-
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -162,13 +163,32 @@ class CustomerControllerTest {
     }
 
     @Test
-    void suspendCustomerReturnsSuspendedCustomer() throws Exception {
-        when(customerService.suspendCustomer(1L))
+    void suspendCustomerReturnsSuspendedCustomer() {
+
+        AccountPrincipal actor = new AccountPrincipal(
+                51L,
+                null,
+                "owner.one",
+                Set.of("OWNER"),
+                Set.of("customer:manage")
+        );
+
+        when(customerService.suspendCustomer(1L, actor))
                 .thenReturn(customer(1L, CustomerStatus.SUSPENDED));
 
-        mockMvc.perform(patch("/api/v1/customers/1/suspend"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("SUSPENDED"));
+        CustomerController controller =
+                new CustomerController(customerService);
+
+        var response = controller.suspendCustomer(1L, actor);
+
+        assertEquals(200, response.getStatusCode().value());
+
+        assertEquals(
+                CustomerStatus.SUSPENDED,
+                response.getBody().getStatus()
+        );
+
+        verify(customerService).suspendCustomer(1L, actor);
     }
 
     @Test

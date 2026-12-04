@@ -872,7 +872,7 @@ class CustomerContactSecurityPostgresIT {
 
         assertSecondWaitsForFirst(
                 () -> {
-                    customerService.suspendCustomer(fixture.customerId());
+                    customerService.suspendCustomer(fixture.customerId(), fixture.actor());
                     customers.flush();
                 },
                 () -> updateBothContacts(fixture));
@@ -887,7 +887,11 @@ class CustomerContactSecurityPostgresIT {
 
         runAfterFirstCommit(
                 () -> updateBothContacts(fixture),
-                () -> customerService.suspendCustomer(fixture.customerId()));
+                () -> customerService.suspendCustomer(
+                        fixture.customerId(),
+                        fixture.actor()
+                )
+        );
 
         assertStatusAndContactSecurity(fixture, CustomerStatus.SUSPENDED, bearer);
     }
@@ -896,7 +900,7 @@ class CustomerContactSecurityPostgresIT {
     void activationFirstKeepsContactUpdateAndActiveStatus() throws Exception {
         Fixture fixture = createFixture(true);
         String bearer = assertBearerInitiallyUsable(fixture);
-        customerService.suspendCustomer(fixture.customerId());
+        customerService.suspendCustomer(fixture.customerId(), fixture.actor());
         assertEquals(CustomerStatus.SUSPENDED, loadCustomer(fixture).getStatus());
 
         assertSecondWaitsForFirst(
@@ -913,7 +917,7 @@ class CustomerContactSecurityPostgresIT {
     void activationAfterContactCommitPreservesContactSecurity() throws Exception {
         Fixture fixture = createFixture(true);
         String bearer = assertBearerInitiallyUsable(fixture);
-        customerService.suspendCustomer(fixture.customerId());
+        customerService.suspendCustomer(fixture.customerId(), fixture.actor());
         assertEquals(CustomerStatus.SUSPENDED, loadCustomer(fixture).getStatus());
 
         runAfterFirstCommit(

@@ -87,10 +87,11 @@ public class CustomerController {
 
     @PatchMapping("/{id}/suspend")
     public ResponseEntity<CustomerResponse> suspendCustomer(
-            @PathVariable Long id) {
+            @PathVariable Long id,
+            @AuthenticationPrincipal AccountPrincipal actor) {
 
         return ResponseEntity.ok(
-                customerService.suspendCustomer(id)
+                customerService.suspendCustomer(id, actor)
         );
     }
 

@@ -737,7 +737,15 @@ class SecurityFlowTest {
             mvc.perform(request.get().header("Authorization", "Bearer " + token)).andExpect(status().isOk());
         }
         verify(customerService).updateCustomer(eq(9L), any(), argThat(actor -> actor.accountId().equals(42L)));
-        verify(customerService).suspendCustomer(9L);
+        verify(customerService).suspendCustomer(
+                eq(9L),
+                argThat(actor ->
+                        actor != null &&
+                                Long.valueOf(42L).equals(actor.accountId()) &&
+                                actor.roles().contains("OWNER") &&
+                                actor.permissions().contains("customer:manage")
+                )
+        );
         verify(customerService).activateCustomer(9L);
     }
 
