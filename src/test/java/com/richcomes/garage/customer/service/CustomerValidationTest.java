@@ -13,7 +13,7 @@ import com.richcomes.garage.auth.service.CustomerSuspensionSecurityService;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
-
+import com.richcomes.garage.audit.service.AuditLogService;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -26,8 +26,9 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
-
+import java.util.UUID;
 import java.math.BigDecimal;
+import org.springframework.security.access.AccessDeniedException;
 import java.sql.SQLException;
 import java.util.Optional;
 import java.util.Set;
@@ -50,6 +51,9 @@ class CustomerValidationTest {
 
     @Mock
     private CustomerSuspensionSecurityService suspensionSecurity;
+
+    @Mock
+    private AuditLogService auditLogService;
 
     @InjectMocks
     private CustomerService customerService;
@@ -153,6 +157,28 @@ class CustomerValidationTest {
         assertViolation(request, "name");
         assertViolation(request, "address");
         assertViolation(request, "city");
+    }
+
+    @Test
+    void customerLinkedOwnerCannotSuspendCustomer() {
+
+        AccountPrincipal actor = new AccountPrincipal(
+                52L,                      // Account ID
+                null,                     // Employee ID (UUID)
+                "customer.owner",         // Username
+                Set.of("OWNER"),          // Roles
+                Set.of("customer:manage"),// Permissions
+                15L                       // Customer ID (Long)
+        );
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> customerService.suspendCustomer(10L, actor)
+        );
+
+        verifyNoInteractions(customerRepository);
+        verifyNoInteractions(suspensionSecurity);
+        verifyNoInteractions(auditLogService);
     }
 
     @Test
@@ -365,6 +391,76 @@ class CustomerValidationTest {
 
         assertSame(databaseException, exception);
     }
+    @Test
+    void alreadySuspendedCustomerDoesNotRevokeOrAuditAgain() {
+
+        // 1. Customer is already suspended
+        Customer customer = existingCustomer(CustomerStatus.SUSPENDED);
+
+        // 2. Authenticated OWNER
+        AccountPrincipal actor = new AccountPrincipal(
+                51L,
+                null,
+                "owner.one",
+                Set.of("OWNER"),
+                Set.of("customer:manage")
+        );
+
+        // 3. Mock customer lock
+        when(customerRepository.lockById(10L))
+                .thenReturn(Optional.of(customer));
+
+        // 4. Call suspend method again
+        var response = customerService.suspendCustomer(10L, actor);
+
+        // 5. Status remains suspended
+        assertEquals(
+                CustomerStatus.SUSPENDED,
+                response.getStatus()
+        );
+
+        // 6. No additional JWT revocation
+        verifyNoInteractions(suspensionSecurity);
+
+        // 7. No duplicate audit
+        verifyNoInteractions(auditLogService);
+
+        // 8. No unnecessary database save
+        verify(customerRepository, never())
+                .save(any(Customer.class));
+
+        // 9. Customer lock happens only once
+        verify(customerRepository, times(1))
+                .lockById(10L);
+    }
+
+    @Test
+    void unauthorizedActorCannotSuspendCustomer() {
+
+        // 1. Actor does not have OWNER role
+        AccountPrincipal actor = new AccountPrincipal(
+                52L,
+                null,
+                "staff.one",
+                Set.of("STAFF"),
+                Set.of("customer:manage")
+        );
+
+        // 2. Attempt customer suspension
+        assertThrows(
+                AccessDeniedException.class,
+                () -> customerService.suspendCustomer(10L, actor)
+        );
+
+        // 3. Customer repository must not be accessed
+        verifyNoInteractions(customerRepository);
+
+        // 4. JWT revocation must not happen
+        verifyNoInteractions(suspensionSecurity);
+
+        // 5. Business audit must not happen
+        verifyNoInteractions(auditLogService);
+    }
 
     @Test
     void suspendsCustomer() {
@@ -387,9 +483,16 @@ class CustomerValidationTest {
 
         var response = customerService.suspendCustomer(10L, actor);
 
-        assertEquals(CustomerStatus.SUSPENDED, response.getStatus());
+        assertEquals(
+                CustomerStatus.SUSPENDED,
+                response.getStatus()
+        );
 
-        var order = inOrder(customerRepository, suspensionSecurity);
+        var order = inOrder(
+                customerRepository,
+                suspensionSecurity,
+                auditLogService
+        );
 
         order.verify(customerRepository).lockById(10L);
 
@@ -397,6 +500,130 @@ class CustomerValidationTest {
                 .revokeForCustomerSuspension(customer, actor);
 
         order.verify(customerRepository).save(customer);
+
+        order.verify(auditLogService).logEvent(
+                eq(51L),
+                eq("CUSTOMER_SUSPENDED"),
+                eq("CUSTOMER"),
+                eq(10L),
+                eq("ACTIVE"),
+                eq("SUSPENDED"),
+                anyString(),
+                isNull()
+        );
+
+        verify(auditLogService, times(1)).logEvent(
+                eq(51L),
+                eq("CUSTOMER_SUSPENDED"),
+                eq("CUSTOMER"),
+                eq(10L),
+                eq("ACTIVE"),
+                eq("SUSPENDED"),
+                anyString(),
+                isNull()
+        );
+    }
+
+    @Test
+    void suspensionStopsWhenJwtRevocationFails() {
+
+        // 1. Existing ACTIVE customer
+        Customer customer = existingCustomer(CustomerStatus.ACTIVE);
+
+        // 2. Authorized OWNER
+        AccountPrincipal actor = new AccountPrincipal(
+                51L,
+                null,
+                "owner.one",
+                Set.of("OWNER"),
+                Set.of("customer:manage")
+        );
+
+        // 3. Mock customer lock
+        when(customerRepository.lockById(10L))
+                .thenReturn(Optional.of(customer));
+
+        // 4. Simulate JWT revocation failure
+        doThrow(new IllegalStateException("JWT revocation failed"))
+                .when(suspensionSecurity)
+                .revokeForCustomerSuspension(customer, actor);
+
+        // 5. Verify failure propagates
+        assertThrows(
+                IllegalStateException.class,
+                () -> customerService.suspendCustomer(10L, actor)
+        );
+
+        // 6. Customer status must remain ACTIVE
+        assertEquals(
+                CustomerStatus.ACTIVE,
+                customer.getStatus()
+        );
+
+        // 7. Customer must not be saved
+        verify(customerRepository, never())
+                .save(any(Customer.class));
+
+        // 8. Business audit must not be created
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void suspendsCustomerWithoutLoginAccount() {
+
+        // 1. ACTIVE customer
+        Customer customer = existingCustomer(CustomerStatus.ACTIVE);
+
+        // 2. Authorized OWNER
+        AccountPrincipal actor = new AccountPrincipal(
+                51L,
+                null,
+                "owner.one",
+                Set.of("OWNER"),
+                Set.of("customer:manage")
+        );
+
+        // 3. Mock locked customer
+        when(customerRepository.lockById(10L))
+                .thenReturn(Optional.of(customer));
+
+        // 4. Mock customer save
+        when(customerRepository.save(customer))
+                .thenReturn(customer);
+
+        // 5. Execute suspension
+        var response = customerService.suspendCustomer(10L, actor);
+
+        // 6. Verify customer status
+        assertEquals(
+                CustomerStatus.SUSPENDED,
+                response.getStatus()
+        );
+
+        // 7. Verify operation order
+        var order = inOrder(
+                customerRepository,
+                suspensionSecurity,
+                auditLogService
+        );
+
+        order.verify(customerRepository).lockById(10L);
+
+        order.verify(suspensionSecurity)
+                .revokeForCustomerSuspension(customer, actor);
+
+        order.verify(customerRepository).save(customer);
+
+        order.verify(auditLogService).logEvent(
+                eq(51L),
+                eq("CUSTOMER_SUSPENDED"),
+                eq("CUSTOMER"),
+                eq(10L),
+                eq("ACTIVE"),
+                eq("SUSPENDED"),
+                anyString(),
+                isNull()
+        );
     }
 
     @Test

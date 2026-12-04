@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import com.richcomes.garage.audit.service.AuditLogService;
 
 import java.util.List;
 import java.util.Locale;
@@ -32,15 +33,18 @@ public class CustomerService {
     private final CustomerRepository customerRepository;
     private final CustomerContactSecurityService contactSecurity;
     private final CustomerSuspensionSecurityService suspensionSecurity;
+    private final AuditLogService auditLogService;
 
     public CustomerService(
             CustomerRepository customerRepository,
             CustomerContactSecurityService contactSecurity,
-            CustomerSuspensionSecurityService suspensionSecurity) {
+            CustomerSuspensionSecurityService suspensionSecurity,
+            AuditLogService auditLogService) {
 
         this.customerRepository = customerRepository;
         this.contactSecurity = contactSecurity;
         this.suspensionSecurity = suspensionSecurity;
+        this.auditLogService = auditLogService;
     }
 
     public CustomerResponse createCustomer(CustomerCreateRequest request) {
@@ -328,7 +332,7 @@ public class CustomerService {
             Long id,
             AccountPrincipal actor) {
 
-        // 1. Authorize the authenticated OWNER
+        // 1. Authorize OWNER
         if (actor == null
                 || actor.accountId() == null
                 || actor.accountId() <= 0
@@ -345,15 +349,15 @@ public class CustomerService {
             );
         }
 
-        // 2. Lock the customer
+        // 2. Lock customer
         Customer customer = lockCustomerById(id);
 
-        // 3. Prevent repeated suspension
+        // 3. Prevent duplicate suspension and audit
         if (customer.getStatus() == CustomerStatus.SUSPENDED) {
             return mapToResponse(customer);
         }
 
-        // 4. Permanently revoke existing JWTs
+        // 4. Revoke customer JWT tokens
         suspensionSecurity.revokeForCustomerSuspension(
                 customer,
                 actor
@@ -363,6 +367,18 @@ public class CustomerService {
         customer.setStatus(CustomerStatus.SUSPENDED);
 
         Customer updatedCustomer = customerRepository.save(customer);
+
+        // 6. Record business audit in the same transaction
+        auditLogService.logEvent(
+                actor.accountId(),
+                "CUSTOMER_SUSPENDED",
+                "CUSTOMER",
+                updatedCustomer.getId(),
+                "ACTIVE",
+                "SUSPENDED",
+                "Customer suspended by authorized OWNER",
+                null
+        );
 
         return mapToResponse(updatedCustomer);
     }
