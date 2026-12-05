@@ -338,4 +338,21 @@ else
     exit 1
 fi
 
+# --------------------------------------------------
+# 11. Proposed schema rehearsal on this same disposable fixture only
+# --------------------------------------------------
+# Keep ordinary application acceptance above on unmodified V33. Never
+# point these commands at an external database or an existing container.
+# Windows remains on its previously supported path pending separate validation.
+if [[ "${OSTYPE:-}" != msys* && "${OSTYPE:-}" != cygwin* ]]; then
+    echo "=== Read-only disposable schema preflight ==="
+    docker exec -i "$NAME" psql -X -v ON_ERROR_STOP=1 \
+        -h /var/run/postgresql -U postgres -d richcomes_context \
+        < docs/integration/disposable-schema-preflight.sql
+    echo "=== Rollback-only unallocated schema reconciliation rehearsal ==="
+    docker exec -i "$NAME" psql -X -v ON_ERROR_STOP=1 \
+        -h /var/run/postgresql -U postgres -d richcomes_context \
+        < docs/integration/disposable-schema-reconciliation-rehearsal.sql
+fi
+
 echo "PASS: no shared Supabase connection was configured"
