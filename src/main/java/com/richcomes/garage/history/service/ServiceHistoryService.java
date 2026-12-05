@@ -20,6 +20,7 @@ import org.springframework.data.domain.Sort;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -128,6 +129,20 @@ public class ServiceHistoryService {
                 "Service history created manually",
                 ipAddress
         );
+    }
+
+    /**
+     * Internal authenticated completion path. The caller owns the Job Card lock
+     * and transaction; unlike the legacy automatic path this never resolves a
+     * configured system actor. No externally supplied actor or request IP.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ServiceHistoryResponse recordHistoryFromAuthenticatedJobCompletion(
+            ServiceHistoryCreateRequest request, Long actorUserId) {
+        validateCreateRequest(request);
+        validateId(actorUserId, "Actor user");
+        return createHistory(request, actorUserId,
+                "Service history created from authenticated job completion", null);
     }
 
     // =====================================================
