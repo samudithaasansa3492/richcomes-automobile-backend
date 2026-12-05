@@ -1,7 +1,11 @@
 package com.richcomes.garage.auth;
 
-import com.richcomes.garage.auth.config.*;
-import com.richcomes.garage.auth.entity.*;
+import com.richcomes.garage.auth.config.JwtConfig;
+import com.richcomes.garage.auth.config.JwtSettings;
+import com.richcomes.garage.auth.config.SecurityConfig;
+import com.richcomes.garage.auth.entity.Permission;
+import com.richcomes.garage.auth.entity.Role;
+import com.richcomes.garage.auth.entity.UserAccount;
 import com.richcomes.garage.auth.repository.UserAccountRepository;
 import com.richcomes.garage.auth.security.AccountJwtAuthenticationConverter;
 import com.richcomes.garage.auth.security.SecurityErrorHandlers;
@@ -16,9 +20,12 @@ import com.richcomes.garage.employee.entity.EmployeePosition;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.*;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
-import org.springframework.security.oauth2.jwt.*;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
