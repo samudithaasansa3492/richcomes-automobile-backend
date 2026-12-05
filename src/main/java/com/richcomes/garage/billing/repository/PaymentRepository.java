@@ -1,7 +1,6 @@
 package com.richcomes.garage.billing.repository;
 
 import com.richcomes.garage.billing.entity.Payment;
-
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -12,10 +11,6 @@ import java.util.List;
 
 public interface PaymentRepository
         extends JpaRepository<Payment, Long> {
-
-    // =====================================================
-    // EXISTING - MEMBER 05
-    // =====================================================
 
     List<Payment> findByInvoice_IdOrderByPaymentDateAscIdAsc(
             Long invoiceId
@@ -30,9 +25,10 @@ public interface PaymentRepository
             @Param("invoiceId") Long invoiceId
     );
 
-    // =====================================================
-    // F3 - MEMBER 06 TOTAL RECORDED PAYMENTS
-    // =====================================================
+    boolean existsByInvoice_IdAndReferenceNo(
+            Long invoiceId,
+            String referenceNo
+    );
 
     @Query("""
             SELECT COALESCE(SUM(payment.amount), 0)
@@ -47,10 +43,6 @@ public interface PaymentRepository
             @Param("endExclusive")
             LocalDateTime endExclusive
     );
-
-    // =====================================================
-    // F3 - MEMBER 06 PAYMENT METHOD BREAKDOWN
-    // =====================================================
 
     @Query("""
             SELECT payment.paymentMethod,
