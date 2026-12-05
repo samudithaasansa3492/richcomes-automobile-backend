@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -28,8 +29,10 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 
 import static org.mockito.ArgumentMatchers.*;
@@ -263,6 +266,76 @@ class AppointmentCancellationHttpSecurityTest {
         ).andExpect(status().isForbidden());
 
         verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void customerAppointmentListUsesAuthenticatedPrincipalAndDisablesCaching() throws Exception {
+        authenticate("customer-list", "CUSTOMER", Set.of("customer:self"), 10L);
+        when(appointmentService.listCustomerAppointments(any(AccountPrincipal.class))).thenReturn(List.of());
+
+        mvc.perform(get("/api/customer/appointments")
+                        .param("customerId", "99")
+                        .header("Authorization", "Bearer customer-list"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().json("[]"));
+
+        verify(appointmentService).listCustomerAppointments(argThat(principal -> principal.customerId().equals(10L)));
+    }
+
+    @Test
+    void prematureNotCompletedTransitionReturnsConflict() throws Exception {
+        authenticate("owner-manage", "OWNER", Set.of("appointment:manage"), null);
+        when(appointmentService.markNotCompleted(APPOINTMENT_ID, "Customer did not arrive", null, 50L))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Appointment cannot be marked not completed before its scheduled time"));
+
+        markNotCompleted("owner-manage", "Customer did not arrive").andExpect(status().isConflict());
+
+        verify(appointmentService).markNotCompleted(APPOINTMENT_ID, "Customer did not arrive", null, 50L);
+    }
+
+    @Test
+    void blankNotCompletedReasonReturnsBadRequestBeforeServiceCall() throws Exception {
+        authenticate("owner-manage", "OWNER", Set.of("appointment:manage"), null);
+
+        markNotCompleted("owner-manage", "  ").andExpect(status().isBadRequest());
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void callerWithoutAppointmentManageCannotMarkNotCompleted() throws Exception {
+        authenticate("cashier-read", "CASHIER", Set.of("appointment:read"), null);
+
+        markNotCompleted("cashier-read", "Customer did not arrive").andExpect(status().isForbidden());
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void rejectionRequestStillAcceptsReasonOverNotCompletedLimit() throws Exception {
+        authenticate("owner-manage", "OWNER", Set.of("appointment:manage"), null);
+        String reason = "A".repeat(1001);
+        var response = new AppointmentResponse();
+        response.setStatus(AppointmentStatus.REJECTED);
+        when(appointmentService.rejectAppointment(APPOINTMENT_ID, reason, null)).thenReturn(response);
+
+        mvc.perform(patch("/api/v1/appointments/{id}/reject", APPOINTMENT_ID)
+                        .header("Authorization", "Bearer owner-manage")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"" + reason + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REJECTED"));
+
+        verify(appointmentService).rejectAppointment(APPOINTMENT_ID, reason, null);
+    }
+
+    private ResultActions markNotCompleted(String token, String reason) throws Exception {
+        return mvc.perform(patch("/api/v1/appointments/{id}/not-completed", APPOINTMENT_ID)
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"" + reason + "\"}"));
     }
 
     private void authenticate(

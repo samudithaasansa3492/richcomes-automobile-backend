@@ -60,6 +60,10 @@ public class InvoiceService {
 
         Integer jobId = Math.toIntExact(serviceJobId);
 
+        invoiceRepository.lockServiceJobForDraftCreation(jobId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Service job not found"));
+
         var existingInvoice = invoiceRepository
                 .findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
                         jobId,
@@ -79,6 +83,14 @@ public class InvoiceService {
 
         JobBillingDetails job =
                 jobBillingAdapter.getBillingDetails(serviceJobId);
+
+        if (job.getJobStatus() == null
+                || !"COMPLETED".equalsIgnoreCase(job.getJobStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Invoice can only be created for a completed service job"
+            );
+        }
 
         BigDecimal subtotal =
                 calculationService.calculateSubtotal(job.getItems());
@@ -220,5 +232,69 @@ public class InvoiceService {
         response.setTotalAmount(item.getTotalAmount());
 
         return response;
+    }
+
+    @Transactional
+    public InvoiceResponse issueInvoice(Long invoiceId) {
+        if (invoiceId == null || invoiceId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invoice ID must be positive"
+            );
+        }
+
+        Invoice invoice = invoiceRepository.findByIdForUpdate(invoiceId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Invoice not found"
+                ));
+
+        try {
+            invoice.issue("INV-" + invoiceId);
+        } catch (IllegalStateException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    exception.getMessage()
+            );
+        }
+
+        invoiceRepository.save(invoice);
+
+        List<InvoiceItem> items =
+                invoiceItemRepository.findByInvoice_IdOrderByIdAsc(invoiceId);
+
+        return toResponse(invoice, items);
+    }
+
+    @Transactional
+    public InvoiceResponse cancelInvoice(Long invoiceId) {
+        if (invoiceId == null || invoiceId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invoice ID must be positive"
+            );
+        }
+
+        Invoice invoice = invoiceRepository.findByIdForUpdate(invoiceId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Invoice not found"
+                ));
+
+        try {
+            invoice.cancel();
+        } catch (IllegalStateException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    exception.getMessage()
+            );
+        }
+
+        invoiceRepository.save(invoice);
+
+        List<InvoiceItem> items =
+                invoiceItemRepository.findByInvoice_IdOrderByIdAsc(invoiceId);
+
+        return toResponse(invoice, items);
     }
 }
