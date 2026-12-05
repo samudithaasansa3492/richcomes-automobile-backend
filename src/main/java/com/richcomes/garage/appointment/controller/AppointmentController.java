@@ -168,13 +168,15 @@ public class AppointmentController {
     @PatchMapping("/{id}/not-completed")
     public ResponseEntity<AppointmentResponse> markNotCompleted(
             @PathVariable Long id,
-            @Valid @RequestBody AppointmentReasonRequest request) {
+            @Valid @RequestBody AppointmentReasonRequest request,
+            @AuthenticationPrincipal AccountPrincipal principal) {
 
         return ResponseEntity.ok(
                 appointmentService.markNotCompleted(
                         id,
                         request.reason(),
-                        request.staffNotes()
+                        request.staffNotes(),
+                        principal == null ? null : principal.accountId()
                 )
         );
     }
