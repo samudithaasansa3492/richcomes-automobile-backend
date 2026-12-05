@@ -1,5 +1,6 @@
 package com.richcomes.garage.service.dto;
 
+import com.richcomes.garage.service.entity.ServiceItem.PricingType;
 import java.math.BigDecimal;
 
 public class ServiceItemDTO {
@@ -10,6 +11,8 @@ public class ServiceItemDTO {
     private String categoryName;
     private String name;
     private String description;
+    private PricingType pricingType;
+    private BigDecimal fixedPrice;
     private Double standardLabourHours;
     private BigDecimal defaultLabourRate;
     private Boolean isActive;
@@ -65,6 +68,22 @@ public class ServiceItemDTO {
 
     public void setDescription(String description) {
         this.description = description;
+    }
+
+    public PricingType getPricingType() {
+        return pricingType;
+    }
+
+    public void setPricingType(PricingType pricingType) {
+        this.pricingType = pricingType;
+    }
+
+    public BigDecimal getFixedPrice() {
+        return fixedPrice;
+    }
+
+    public void setFixedPrice(BigDecimal fixedPrice) {
+        this.fixedPrice = fixedPrice;
     }
 
     public Double getStandardLabourHours() {

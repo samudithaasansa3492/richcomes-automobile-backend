@@ -22,6 +22,13 @@ public class ServiceItem {
 
     private String description;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "pricing_type", length = 20)
+    private PricingType pricingType;
+
+    @Column(name = "fixed_price", precision = 19, scale = 2)
+    private BigDecimal fixedPrice;
+
     @Column(name = "standard_labour_hours")
     private Double standardLabourHours;
 
@@ -32,6 +39,12 @@ public class ServiceItem {
     private Boolean isActive;
 
     public ServiceItem() {
+    }
+
+    public enum PricingType {
+        FIXED,
+        HOURLY,
+        FREE
     }
 
     // Getters and Setters
@@ -74,6 +87,22 @@ public class ServiceItem {
 
     public void setDescription(String description) {
         this.description = description;
+    }
+
+    public PricingType getPricingType() {
+        return pricingType;
+    }
+
+    public void setPricingType(PricingType pricingType) {
+        this.pricingType = pricingType;
+    }
+
+    public BigDecimal getFixedPrice() {
+        return fixedPrice;
+    }
+
+    public void setFixedPrice(BigDecimal fixedPrice) {
+        this.fixedPrice = fixedPrice;
     }
 
     public Double getStandardLabourHours() {
