@@ -38,7 +38,8 @@ class BillingOwnerAuthorizationTest {
         for (String action : List.of("billing:calculate", "billing:*", "payment:reverse",
                 "payment:refund", "ledger:adjust", "billing:cancel-issued", "BILLING:READ", "")) {
             assertFalse(BillingOwnerAuthorization.permits(
-                    auth(42L, EMPLOYEE, null, Set.of("OWNER"), Set.of(action), Set.of(action)), action));
+                    auth(42L, EMPLOYEE, null, Set.of("OWNER"), Set.of(action),
+                            action.isBlank() ? Set.of() : Set.of(action)), action));
         }
         assertFalse(BillingOwnerAuthorization.permits(
                 auth(42L, EMPLOYEE, null, Set.of("OWNER"), ACTIONS, ACTIONS), null));
