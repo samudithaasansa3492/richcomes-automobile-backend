@@ -25,6 +25,19 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import com.richcomes.garage.vehicle.entity.Vehicle;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.UUID;
+
 
 @Service
 public class ServiceJobServiceImpl implements ServiceJobService {
@@ -265,5 +278,142 @@ public class ServiceJobServiceImpl implements ServiceJobService {
             }
             repository.delete(job);
         });
+    }
+
+
+    // ADVANCED JOB SEARCH
+    @Override
+    @Transactional(readOnly = true)
+    public Page<ServiceJobDTO> searchJobs(
+            String jobNo,
+            String vehicleNumber,
+            Long customerId,
+            UUID technicianId,
+            ServiceJob.JobStatus status,
+            LocalDate fromDate,
+            LocalDate toDate,
+            Pageable pageable) {
+
+        // VALIDATE DATE RANGE
+        if (fromDate != null &&
+                toDate != null &&
+                fromDate.isAfter(toDate)) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "From date cannot be after to date"
+            );
+        }
+
+        if (customerId != null && customerId <= 0) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invalid customer ID"
+            );
+        }
+
+        if (pageable == null ||
+                pageable.isUnpaged() ||
+                pageable.getPageSize() > 100) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Page size must be between 1 and 100"
+            );
+        }
+
+        Specification<ServiceJob> specification =
+                (root, query, criteriaBuilder) -> {
+
+                    List<Predicate> predicates = new ArrayList<>();
+
+                    // FILTER BY JOB NUMBER
+                    if (jobNo != null && !jobNo.isBlank()) {
+
+                        predicates.add(criteriaBuilder.equal(
+                                criteriaBuilder.upper(root.get("jobNo")),
+                                jobNo.trim().toUpperCase(Locale.ROOT)
+                        ));
+                    }
+
+                    // FILTER BY VEHICLE NUMBER
+                    if (vehicleNumber != null &&
+                            !vehicleNumber.isBlank()) {
+
+                        Subquery<Long> vehicleQuery =
+                                query.subquery(Long.class);
+
+                        Root<Vehicle> vehicleRoot =
+                                vehicleQuery.from(Vehicle.class);
+
+                        vehicleQuery.select(vehicleRoot.get("id"));
+
+                        vehicleQuery.where(criteriaBuilder.equal(
+                                criteriaBuilder.upper(
+                                        vehicleRoot.get("vehicleNumber")
+                                ),
+                                vehicleNumber.trim().toUpperCase(Locale.ROOT)
+                        ));
+
+                        predicates.add(
+                                root.get("vehicleId").in(vehicleQuery)
+                        );
+                    }
+
+                    // FILTER BY CUSTOMER
+                    if (customerId != null) {
+
+                        predicates.add(criteriaBuilder.equal(
+                                root.get("customerId"),
+                                customerId
+                        ));
+                    }
+
+                    // FILTER BY TECHNICIAN
+                    if (technicianId != null) {
+
+                        predicates.add(criteriaBuilder.equal(
+                                root.get("assignedEmployeeId"),
+                                technicianId
+                        ));
+                    }
+
+                    // FILTER BY STATUS
+                    if (status != null) {
+
+                        predicates.add(criteriaBuilder.equal(
+                                root.get("status"),
+                                status
+                        ));
+                    }
+
+                    // FILTER BY START DATE
+                    if (fromDate != null) {
+
+                        predicates.add(
+                                criteriaBuilder.greaterThanOrEqualTo(
+                                        root.<LocalDateTime>get("jobDate"),
+                                        fromDate.atStartOfDay()
+                                )
+                        );
+                    }
+
+                    // FILTER BY END DATE
+                    if (toDate != null) {
+
+                        predicates.add(criteriaBuilder.lessThan(
+                                root.<LocalDateTime>get("jobDate"),
+                                toDate.plusDays(1).atStartOfDay()
+                        ));
+                    }
+
+                    return criteriaBuilder.and(
+                            predicates.toArray(new Predicate[0])
+                    );
+                };
+
+        return repository.findAll(specification, pageable)
+                .map(this::convertToDTO);
     }
 }
