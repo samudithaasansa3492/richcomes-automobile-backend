@@ -50,6 +50,15 @@ public class PaymentService {
                     "Payment amount must be greater than zero"
             );
         }
+        BigDecimal amount = request.getAmount();
+        BigDecimal normalizedAmount = amount.stripTrailingZeros();
+        if (normalizedAmount.scale() > 2
+                || (long) normalizedAmount.precision() - normalizedAmount.scale() > 17) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Payment amount must fit 17 whole digits and 2 decimal places"
+            );
+        }
         if (request.getPaymentMethod() == null) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -94,7 +103,7 @@ public class PaymentService {
         }
 
         BigDecimal outstanding = invoice.getTotalAmount().subtract(paid);
-        if (request.getAmount().compareTo(outstanding) > 0) {
+        if (amount.compareTo(outstanding) > 0) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "Payment exceeds the outstanding invoice balance"
@@ -104,17 +113,34 @@ public class PaymentService {
         Payment payment = paymentRepository.save(new Payment(
                 invoice,
                 LocalDateTime.now(),
-                request.getAmount(),
+                amount,
                 request.getPaymentMethod(),
                 request.getReferenceNo(),
                 request.getNotes()
         ));
 
-        if (request.getAmount().compareTo(outstanding) == 0) {
+        if (amount.compareTo(outstanding) == 0) {
             invoice.markPaid();
         }
 
         return toResponse(payment);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean hasFullyPaidInvoiceForJob(Long serviceJobId) {
+        if (serviceJobId == null || serviceJobId <= 0
+                || serviceJobId > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Service job ID must be a positive 32-bit integer");
+        }
+
+        return invoiceRepository.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
+                        serviceJobId.intValue(), InvoiceStatus.CANCELLED)
+                .filter(invoice -> invoice.getStatus() == InvoiceStatus.PAID)
+                .map(invoice -> {
+                    BigDecimal paid = paymentRepository.sumAmountByInvoiceId(invoice.getId());
+                    return paid != null && paid.compareTo(invoice.getTotalAmount()) == 0;
+                })
+                .orElse(false);
     }
 
     @Transactional(readOnly = true)

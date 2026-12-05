@@ -106,6 +106,11 @@ public interface InvoiceRepository extends
             Collection<InvoiceStatus> statuses
     );
 
+    @Query(value = """
+            SELECT id FROM garage.service_jobs WHERE id = :jobId FOR UPDATE
+            """, nativeQuery = true)
+    Optional<Integer> lockServiceJobForDraftCreation(@Param("jobId") Integer jobId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT invoice

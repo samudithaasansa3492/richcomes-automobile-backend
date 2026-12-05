@@ -59,6 +59,7 @@ class InvoiceServiceTest {
         when(existing.getTotalAmount())
                 .thenReturn(new BigDecimal("2500.00"));
 
+        when(invoices.lockServiceJobForDraftCreation(10)).thenReturn(Optional.of(10));
         when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
                 10,
                 InvoiceStatus.CANCELLED
@@ -106,6 +107,7 @@ class InvoiceServiceTest {
         job.setJobStatus("COMPLETED");
         job.setItems(List.of(line));
 
+        when(invoices.lockServiceJobForDraftCreation(10)).thenReturn(Optional.of(10));
         when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
                 10,
                 InvoiceStatus.CANCELLED
@@ -164,6 +166,7 @@ class InvoiceServiceTest {
         job.setJobStatus("PENDING");
         job.setItems(List.of());
 
+        when(invoices.lockServiceJobForDraftCreation(10)).thenReturn(Optional.of(10));
         when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
                 10,
                 InvoiceStatus.CANCELLED
@@ -203,6 +206,7 @@ class InvoiceServiceTest {
         job.setJobStatus("IN_PROGRESS");
         job.setItems(List.of());
 
+        when(invoices.lockServiceJobForDraftCreation(10)).thenReturn(Optional.of(10));
         when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
                 10,
                 InvoiceStatus.CANCELLED
@@ -242,6 +246,7 @@ class InvoiceServiceTest {
         job.setJobStatus("CANCELLED");
         job.setItems(List.of());
 
+        when(invoices.lockServiceJobForDraftCreation(10)).thenReturn(Optional.of(10));
         when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
                 10,
                 InvoiceStatus.CANCELLED
@@ -281,6 +286,7 @@ class InvoiceServiceTest {
         job.setJobStatus("CLOSED");
         job.setItems(List.of());
 
+        when(invoices.lockServiceJobForDraftCreation(10)).thenReturn(Optional.of(10));
         when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
                 10,
                 InvoiceStatus.CANCELLED
@@ -381,6 +387,7 @@ class InvoiceServiceTest {
         InvoiceResponse response = service.issueInvoice(1L);
 
         assertEquals(InvoiceStatus.ISSUED, response.getStatus());
+        assertEquals("INV-1", response.getInvoiceNo());
         verify(invoices).save(invoice);
     }
 
@@ -405,7 +412,7 @@ class InvoiceServiceTest {
 
         doThrow(new IllegalStateException(
                 "Only draft invoices can be issued"
-        )).when(invoice).issue();
+        )).when(invoice).issue("INV-1");
 
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,

@@ -105,13 +105,19 @@ public class Invoice {
         status = InvoiceStatus.PAID;
     }
 
-    public void issue() {
+    public void issue(String allocatedNumber) {
         if (status != InvoiceStatus.DRAFT) {
             throw new IllegalStateException(
                     "Only draft invoices can be issued"
             );
         }
 
+        if (invoiceNo == null || invoiceNo.isBlank()) {
+            if (allocatedNumber == null || allocatedNumber.isBlank()) {
+                throw new IllegalStateException("An invoice number is required for issuance");
+            }
+            invoiceNo = allocatedNumber;
+        }
         status = InvoiceStatus.ISSUED;
     }
 

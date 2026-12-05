@@ -1,5 +1,30 @@
 package com.richcomes.garage.billing.integration;
 
+import com.richcomes.garage.billing.dto.PaymentCreateRequest;
+import com.richcomes.garage.billing.dto.InvoiceItemRequest;
+import com.richcomes.garage.billing.dto.JobBillingDetails;
+import com.richcomes.garage.billing.enums.InvoiceItemType;
+import com.richcomes.garage.billing.service.JobBillingAdapter;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import com.richcomes.garage.billing.enums.PaymentMethod;
+import com.richcomes.garage.billing.service.InvoiceService;
+import com.richcomes.garage.billing.service.PaymentService;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.when;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -27,6 +52,188 @@ class BillingConcurrencyPostgresIT {
 
     @Autowired
     DataSource dataSource;
+
+    @Autowired JdbcTemplate sql;
+    @Autowired PaymentService payments;
+    @Autowired InvoiceService invoices;
+    @Autowired PlatformTransactionManager transactions;
+    @MockitoBean JobBillingAdapter jobBillingAdapter;
+
+    @Test
+    void concurrentDraftCreationPersistsOnlyOneActiveInvoice() throws Exception {
+        var fixture = createCompletedJob();
+        var item = new InvoiceItemRequest();
+        item.setItemType(InvoiceItemType.LABOUR);
+        item.setDescription("Synthetic workshop labour");
+        item.setQuantity(BigDecimal.ONE);
+        item.setUnitPrice(new BigDecimal("100.00"));
+
+        var job = new JobBillingDetails();
+        job.setServiceJobId(fixture.jobId());
+        job.setCustomerId(fixture.customerId());
+        job.setJobStatus("COMPLETED");
+        job.setItems(List.of(item));
+        when(jobBillingAdapter.getBillingDetails(fixture.jobId())).thenReturn(job);
+
+        var firstId = new AtomicReference<Long>();
+        var secondId = new AtomicReference<Long>();
+        assertEquals(List.of(200, 200), race(
+                () -> firstId.set(invoices.createDraft(fixture.jobId()).getId()),
+                () -> secondId.set(invoices.createDraft(fixture.jobId()).getId())));
+        assertEquals(1L, sql.queryForObject("""
+                SELECT count(*) FROM garage.sales_invoices
+                WHERE service_job_id = ? AND status <> 'CANCELLED'
+                """, Long.class, fixture.jobId()));
+        Long persistedId = sql.queryForObject("""
+                SELECT id FROM garage.sales_invoices
+                WHERE service_job_id = ? AND status <> 'CANCELLED'
+                """, Long.class, fixture.jobId());
+        assertEquals(persistedId, firstId.get());
+        assertEquals(persistedId, secondId.get());
+    }
+
+    @BeforeEach
+    void requireDisposableDatabase() throws SQLException {
+        assertIsolatedPostgres();
+    }
+
+    @Test
+    void concurrentPaymentsCannotOverpay() throws Exception {
+        long id = createInvoice("ISSUED");
+        assertEquals(List.of(200, 409), race(
+                () -> pay(id, "60.00", "A"), () -> pay(id, "60.00", "B")));
+        assertPaymentState(id, "60.00", "ISSUED");
+    }
+
+    @Test
+    void concurrentPaymentsCannotReuseReference() throws Exception {
+        long id = createInvoice("ISSUED");
+        assertEquals(List.of(200, 409), race(
+                () -> pay(id, "25.00", "SAME"), () -> pay(id, "25.00", "SAME")));
+        assertPaymentState(id, "25.00", "ISSUED");
+    }
+
+    @Test
+    void onlyOneOfIssuanceAndDraftCancellationSucceeds() throws Exception {
+        long id = createInvoice("DRAFT");
+        assertEquals(List.of(200, 409), race(
+                () -> invoices.issueInvoice(id), () -> invoices.cancelInvoice(id)));
+        String status = sql.queryForObject(
+                "SELECT status FROM garage.sales_invoices WHERE id = ?", String.class, id);
+        assertTrue(List.of("ISSUED", "CANCELLED").contains(status));
+    }
+
+    @Test
+    void concurrentIssuanceAllocatesDistinctInvoiceNumbers() throws Exception {
+        long first = createInvoice("DRAFT");
+        long second = createInvoice("DRAFT");
+        assertEquals(List.of(200, 200), race(
+                () -> invoices.issueInvoice(first), () -> invoices.issueInvoice(second)));
+        assertEquals(List.of("INV-" + first, "INV-" + second), sql.queryForList("""
+                SELECT invoice_no FROM garage.sales_invoices
+                WHERE id IN (?, ?) AND status = 'ISSUED' ORDER BY id
+                """, String.class, first, second));
+    }
+
+    private record CompletedJob(long jobId, long customerId) {}
+
+    private CompletedJob createCompletedJob() {
+        Long customerId = sql.queryForObject("""
+                INSERT INTO garage.customers (customer_type, name, address, mobile, city)
+                VALUES ('COMPANY', 'Synthetic Billing Test', 'Test address', '0700000000', 'Test city')
+                RETURNING id
+                """, Long.class);
+        Integer jobId = sql.queryForObject("""
+                INSERT INTO garage.service_jobs (customer_id, status)
+                VALUES (?, 'COMPLETED') RETURNING id
+                """, Integer.class, customerId);
+        return new CompletedJob(jobId, customerId);
+    }
+
+    private long createInvoice(String status) {
+        var fixture = createCompletedJob();
+        return sql.queryForObject("""
+                INSERT INTO garage.sales_invoices (service_job_id, customer_id, status, subtotal, total_amount)
+                VALUES (?, ?, ?, 100.00, 100.00) RETURNING id
+                """, Long.class, fixture.jobId(), fixture.customerId(), status);
+    }
+
+    @Test
+    void rejectsAmountsThatWouldBeRoundedOrOverflow() {
+        long id = createInvoice("ISSUED");
+        for (String amount : List.of("99.999", "100000000000000000.00")) {
+            var failure = assertThrows(ResponseStatusException.class,
+                    () -> pay(id, amount, "INVALID"));
+            assertEquals(400, failure.getStatusCode().value());
+        }
+        assertNoPaymentsAndInvoiceStillIssued(id);
+    }
+
+    @Test
+    void rollsBackFullPaymentAndPaidStatusIfTransactionFails() {
+        long id = createInvoice("ISSUED");
+        var transaction = new TransactionTemplate(transactions);
+        var forcedFailure = new IllegalStateException("Synthetic transaction failure");
+
+        var failure = assertThrows(IllegalStateException.class, () ->
+                transaction.executeWithoutResult(status -> {
+                    pay(id, "100.000", "ROLLBACK");
+                    throw forcedFailure;
+                }));
+        assertEquals(forcedFailure, failure);
+        assertNoPaymentsAndInvoiceStillIssued(id);
+
+        pay(id, "100.000", "ROLLBACK");
+        assertPaymentState(id, "100.00", "PAID");
+    }
+
+    private void assertNoPaymentsAndInvoiceStillIssued(long id) {
+        assertEquals(0L, sql.queryForObject(
+                "SELECT count(*) FROM garage.payments WHERE invoice_id = ?", Long.class, id));
+        assertEquals("ISSUED", sql.queryForObject(
+                "SELECT status FROM garage.sales_invoices WHERE id = ?", String.class, id));
+    }
+
+    private void pay(long id, String amount, String reference) {
+        var request = new PaymentCreateRequest();
+        request.setAmount(new BigDecimal(amount));
+        request.setPaymentMethod(PaymentMethod.CASH);
+        request.setReferenceNo(reference);
+        payments.recordPayment(id, request);
+    }
+
+    private void assertPaymentState(long id, String paid, String status) {
+        assertEquals(1L, sql.queryForObject(
+                "SELECT count(*) FROM garage.payments WHERE invoice_id = ?", Long.class, id));
+        assertEquals(0, new BigDecimal(paid).compareTo(sql.queryForObject(
+                "SELECT sum(amount) FROM garage.payments WHERE invoice_id = ?", BigDecimal.class, id)));
+        assertEquals(status, sql.queryForObject(
+                "SELECT status FROM garage.sales_invoices WHERE id = ?", String.class, id));
+    }
+
+    private List<Integer> race(Runnable first, Runnable second) throws Exception {
+        var executor = Executors.newFixedThreadPool(2);
+        var start = new CyclicBarrier(2);
+        try {
+            var a = executor.submit(() -> invoke(start, first));
+            var b = executor.submit(() -> invoke(start, second));
+            return List.of(a.get(20, TimeUnit.SECONDS), b.get(20, TimeUnit.SECONDS))
+                    .stream().sorted().toList();
+        } finally {
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+        }
+    }
+
+    private int invoke(CyclicBarrier start, Runnable operation) throws Exception {
+        start.await(10, TimeUnit.SECONDS);
+        try {
+            operation.run();
+            return 200;
+        } catch (ResponseStatusException failure) {
+            return failure.getStatusCode().value();
+        }
+    }
 
     @Test
     @Order(1)

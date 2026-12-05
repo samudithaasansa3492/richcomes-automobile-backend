@@ -60,6 +60,10 @@ public class InvoiceService {
 
         Integer jobId = Math.toIntExact(serviceJobId);
 
+        invoiceRepository.lockServiceJobForDraftCreation(jobId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Service job not found"));
+
         var existingInvoice = invoiceRepository
                 .findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
                         jobId,
@@ -246,7 +250,7 @@ public class InvoiceService {
                 ));
 
         try {
-            invoice.issue();
+            invoice.issue("INV-" + invoiceId);
         } catch (IllegalStateException exception) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
