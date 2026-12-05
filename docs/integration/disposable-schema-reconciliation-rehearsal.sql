@@ -69,7 +69,7 @@ INSERT INTO garage.service_jobs(id,status,total_amount,created_at)
 SELECT job_id,'PENDING',125.50,TIMESTAMP '2026-01-01 10:00:00'
 FROM pg_temp.rehearsal_ids;
 INSERT INTO garage.appointments(id,customer_name,customer_mobile,vehicle_number,requested_date)
-SELECT appointment_id,'Synthetic rehearsal','0700000000','SYNTHETIC',DATE '2026-01-02'
+SELECT appointment_id,'Synthetic rehearsal','0700000000','ZZZ-0001',DATE '2026-01-02'
 FROM pg_temp.rehearsal_ids;
 
 -- Proposed missing fields (16 mapped gaps after V33 + nullable appointment link).
