@@ -23,7 +23,6 @@ public class CustomerController {
     private final CustomerService customerService;
 
     public CustomerController(CustomerService customerService) {
-
         this.customerService = customerService;
     }
 
@@ -97,10 +96,11 @@ public class CustomerController {
 
     @PatchMapping("/{id}/activate")
     public ResponseEntity<CustomerResponse> activateCustomer(
-            @PathVariable Long id) {
+            @PathVariable Long id,
+            @AuthenticationPrincipal AccountPrincipal actor) {
 
         return ResponseEntity.ok(
-                customerService.activateCustomer(id)
+                customerService.activateCustomer(id, actor)
         );
     }
 }

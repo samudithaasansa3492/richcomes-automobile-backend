@@ -383,17 +383,66 @@ public class CustomerService {
         return mapToResponse(updatedCustomer);
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public CustomerResponse activateCustomer(Long id) {
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public CustomerResponse activateCustomer(
+            Long id,
+            AccountPrincipal actor) {
+
+        // 1. Authorize trusted OWNER before locking.
+        if (actor == null
+                || actor.accountId() == null
+                || actor.accountId() <= 0
+                || actor.customerId() != null
+                || actor.roles() == null
+                || !actor.roles().contains("OWNER")
+                || actor.roles().contains("ADMIN")
+                || actor.roles().contains("CUSTOMER")
+                || actor.permissions() == null
+                || !actor.permissions().contains("customer:manage")) {
+
+            throw new AccessDeniedException(
+                    "Authorized OWNER required for customer reactivation"
+            );
+        }
+
+        // 2. Acquire pessimistic write lock and read current status.
         Customer customer = lockCustomerById(id);
 
+        // 3. Revoke credentials and validate status.
+        // The helper handles already ACTIVE customers as a no-op.
+        suspensionSecurity.revokeForCustomerReactivation(
+                customer,
+                actor
+        );
+
+        // 4. Prevent duplicate activation and audit.
+        if (customer.getStatus() == CustomerStatus.ACTIVE) {
+            return mapToResponse(customer);
+        }
+
+        // 5. Change customer status.
         customer.setStatus(CustomerStatus.ACTIVE);
 
-        Customer updatedCustomer = customerRepository.save(customer);
+        Customer updatedCustomer =
+                customerRepository.save(customer);
 
+        // 6. Persist mandatory business audit.
+        auditLogService.logEvent(
+                actor.accountId(),
+                "CUSTOMER_ACTIVATED",
+                "CUSTOMER",
+                updatedCustomer.getId(),
+                "SUSPENDED",
+                "ACTIVE",
+                "Customer reactivated by authorized OWNER",
+                null
+        );
+
+        // 7. Return updated customer.
         return mapToResponse(updatedCustomer);
     }
+
 
     private Customer lockCustomerById(Long id) {
         return customerRepository.lockById(id)

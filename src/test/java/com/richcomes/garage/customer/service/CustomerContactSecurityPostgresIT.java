@@ -896,36 +896,72 @@ class CustomerContactSecurityPostgresIT {
         assertStatusAndContactSecurity(fixture, CustomerStatus.SUSPENDED, bearer);
     }
 
+
     @Test
     void activationFirstKeepsContactUpdateAndActiveStatus() throws Exception {
         Fixture fixture = createFixture(true);
         String bearer = assertBearerInitiallyUsable(fixture);
-        customerService.suspendCustomer(fixture.customerId(), fixture.actor());
-        assertEquals(CustomerStatus.SUSPENDED, loadCustomer(fixture).getStatus());
+
+        customerService.suspendCustomer(
+                fixture.customerId(),
+                fixture.actor()
+        );
+
+        assertEquals(
+                CustomerStatus.SUSPENDED,
+                loadCustomer(fixture).getStatus()
+        );
 
         assertSecondWaitsForFirst(
                 () -> {
-                    customerService.activateCustomer(fixture.customerId());
+                    customerService.activateCustomer(
+                            fixture.customerId(),
+                            fixture.actor()
+                    );
                     customers.flush();
                 },
-                () -> updateBothContacts(fixture));
+                () -> updateBothContacts(fixture)
+        );
 
-        assertStatusAndContactSecurity(fixture, CustomerStatus.ACTIVE, bearer);
+        assertStatusAndContactSecurity(
+                fixture,
+                CustomerStatus.ACTIVE,
+                bearer
+        );
     }
+
+
 
     @Test
     void activationAfterContactCommitPreservesContactSecurity() throws Exception {
         Fixture fixture = createFixture(true);
         String bearer = assertBearerInitiallyUsable(fixture);
-        customerService.suspendCustomer(fixture.customerId(), fixture.actor());
-        assertEquals(CustomerStatus.SUSPENDED, loadCustomer(fixture).getStatus());
+
+        customerService.suspendCustomer(
+                fixture.customerId(),
+                fixture.actor()
+        );
+
+        assertEquals(
+                CustomerStatus.SUSPENDED,
+                loadCustomer(fixture).getStatus()
+        );
 
         runAfterFirstCommit(
                 () -> updateBothContacts(fixture),
-                () -> customerService.activateCustomer(fixture.customerId()));
+                () -> customerService.activateCustomer(
+                        fixture.customerId(),
+                        fixture.actor()
+                )
+        );
 
-        assertStatusAndContactSecurity(fixture, CustomerStatus.ACTIVE, bearer);
+        assertStatusAndContactSecurity(
+                fixture,
+                CustomerStatus.ACTIVE,
+                bearer
+        );
     }
+
 
     private String assertBearerInitiallyUsable(Fixture fixture) throws Exception {
         String bearer = customerBearer(fixture);

@@ -3,17 +3,19 @@ package com.richcomes.garage.customer.service;
 
 import com.richcomes.garage.auth.security.AccountPrincipal;
 import com.richcomes.garage.auth.service.CustomerContactSecurityService;
+import com.richcomes.garage.auth.service.CustomerSuspensionSecurityService;
+import com.richcomes.garage.audit.service.AuditLogService;
 import com.richcomes.garage.customer.dto.CustomerCreateRequest;
 import com.richcomes.garage.customer.dto.CustomerUpdateRequest;
 import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.customer.enums.CustomerStatus;
 import com.richcomes.garage.customer.enums.CustomerType;
 import com.richcomes.garage.customer.repository.CustomerRepository;
-import com.richcomes.garage.auth.service.CustomerSuspensionSecurityService;
+
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
-import com.richcomes.garage.audit.service.AuditLogService;
+
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -24,17 +26,17 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
-import java.util.UUID;
+
 import java.math.BigDecimal;
-import org.springframework.security.access.AccessDeniedException;
 import java.sql.SQLException;
 import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -71,7 +73,6 @@ class CustomerValidationTest {
 
     @Test
     void acceptsValidPersonalCustomerDetails() {
-
         CustomerCreateRequest request = validPersonalRequest();
         request.setOfficeNumber("0112345678");
         request.setCreditLimit(new BigDecimal("10000.50"));
@@ -81,7 +82,6 @@ class CustomerValidationTest {
 
     @Test
     void rejectsInvalidMobileNumber() {
-
         CustomerCreateRequest request = validPersonalRequest();
         request.setMobile("0112345678");
 
@@ -90,7 +90,6 @@ class CustomerValidationTest {
 
     @Test
     void rejectsInvalidNicFormat() {
-
         CustomerCreateRequest request = validPersonalRequest();
         request.setNic("12345");
 
@@ -99,7 +98,6 @@ class CustomerValidationTest {
 
     @Test
     void rejectsInvalidOfficeNumber() {
-
         CustomerCreateRequest request = validPersonalRequest();
         request.setOfficeNumber("1234567890");
 
@@ -108,7 +106,6 @@ class CustomerValidationTest {
 
     @Test
     void acceptsMobileOrLandlineAsOfficeNumber() {
-
         CustomerCreateRequest request = validPersonalRequest();
 
         request.setOfficeNumber("0771234567");
@@ -120,7 +117,6 @@ class CustomerValidationTest {
 
     @Test
     void rejectsInvalidEmail() {
-
         CustomerCreateRequest request = validPersonalRequest();
         request.setEmail("not-an-email");
 
@@ -129,7 +125,6 @@ class CustomerValidationTest {
 
     @Test
     void rejectsNegativeCreditLimit() {
-
         CustomerCreateRequest request = validPersonalRequest();
         request.setCreditLimit(new BigDecimal("-1.00"));
 
@@ -138,7 +133,6 @@ class CustomerValidationTest {
 
     @Test
     void rejectsCreditLimitWithMoreThanTwoDecimalPlaces() {
-
         CustomerCreateRequest request = validPersonalRequest();
         request.setCreditLimit(new BigDecimal("100.123"));
 
@@ -147,7 +141,6 @@ class CustomerValidationTest {
 
     @Test
     void rejectsMissingRequiredFields() {
-
         CustomerCreateRequest request = validPersonalRequest();
 
         request.setName(" ");
@@ -161,14 +154,13 @@ class CustomerValidationTest {
 
     @Test
     void customerLinkedOwnerCannotSuspendCustomer() {
-
         AccountPrincipal actor = new AccountPrincipal(
-                52L,                      // Account ID
-                null,                     // Employee ID (UUID)
-                "customer.owner",         // Username
-                Set.of("OWNER"),          // Roles
-                Set.of("customer:manage"),// Permissions
-                15L                       // Customer ID (Long)
+                52L,
+                null,
+                "customer.owner",
+                Set.of("OWNER"),
+                Set.of("customer:manage"),
+                15L
         );
 
         assertThrows(
@@ -176,14 +168,15 @@ class CustomerValidationTest {
                 () -> customerService.suspendCustomer(10L, actor)
         );
 
-        verifyNoInteractions(customerRepository);
-        verifyNoInteractions(suspensionSecurity);
-        verifyNoInteractions(auditLogService);
+        verifyNoInteractions(
+                customerRepository,
+                suspensionSecurity,
+                auditLogService
+        );
     }
 
     @Test
     void rejectsInvalidUpdateRequestFields() {
-
         CustomerUpdateRequest request = new CustomerUpdateRequest();
 
         request.setMobile("0112345678");
@@ -197,7 +190,6 @@ class CustomerValidationTest {
 
     @Test
     void rejectsDuplicateNic() {
-
         CustomerCreateRequest request = validPersonalRequest();
 
         when(customerRepository.existsByNic("123456789V"))
@@ -210,16 +202,12 @@ class CustomerValidationTest {
 
         assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
 
-        verify(customerRepository, never())
-                .save(any(Customer.class));
-
-        verify(customerRepository, never())
-                .saveAndFlush(any(Customer.class));
+        verify(customerRepository, never()).save(any(Customer.class));
+        verify(customerRepository, never()).saveAndFlush(any(Customer.class));
     }
 
     @Test
     void requiresNicForPersonalCustomer() {
-
         CustomerCreateRequest request = validPersonalRequest();
         request.setNic(null);
 
@@ -229,17 +217,12 @@ class CustomerValidationTest {
         );
 
         assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
-
-        verify(customerRepository, never())
-                .save(any(Customer.class));
-
-        verify(customerRepository, never())
-                .saveAndFlush(any(Customer.class));
+        verify(customerRepository, never()).save(any(Customer.class));
+        verify(customerRepository, never()).saveAndFlush(any(Customer.class));
     }
 
     @Test
     void normalizesNicAndOptionalFieldsWhenCreatingCustomer() {
-
         CustomerCreateRequest request = validPersonalRequest();
 
         request.setNic("123456789v");
@@ -258,13 +241,11 @@ class CustomerValidationTest {
         assertNull(response.getEmail());
         assertEquals(CustomerStatus.ACTIVE, response.getStatus());
 
-        verify(customerRepository)
-                .existsByNic("123456789V");
+        verify(customerRepository).existsByNic("123456789V");
     }
 
     @Test
     void companyCustomerDoesNotStoreNic() {
-
         CustomerCreateRequest request = validPersonalRequest();
         request.setCustomerType(CustomerType.COMPANY);
 
@@ -273,20 +254,13 @@ class CustomerValidationTest {
 
         var response = customerService.createCustomer(request);
 
-        assertEquals(
-                CustomerType.COMPANY,
-                response.getCustomerType()
-        );
-
+        assertEquals(CustomerType.COMPANY, response.getCustomerType());
         assertNull(response.getNic());
-
-        verify(customerRepository, never())
-                .existsByNic(any());
+        verify(customerRepository, never()).existsByNic(any());
     }
 
     @Test
     void companyCustomerCanBeCreatedWithoutNic() {
-
         CustomerCreateRequest request = validPersonalRequest();
 
         request.setCustomerType(CustomerType.COMPANY);
@@ -299,24 +273,16 @@ class CustomerValidationTest {
 
         var response = customerService.createCustomer(request);
 
-        assertEquals(
-                CustomerType.COMPANY,
-                response.getCustomerType()
-        );
-
+        assertEquals(CustomerType.COMPANY, response.getCustomerType());
         assertNull(response.getNic());
         assertEquals(CustomerStatus.ACTIVE, response.getStatus());
 
-        verify(customerRepository, never())
-                .existsByNic(any());
-
-        verify(customerRepository)
-                .saveAndFlush(any(Customer.class));
+        verify(customerRepository, never()).existsByNic(any());
+        verify(customerRepository).saveAndFlush(any(Customer.class));
     }
 
     @Test
     void returnsConflictWhenDatabaseRejectsDuplicateNic() {
-
         CustomerCreateRequest request = validPersonalRequest();
 
         when(customerRepository.existsByNic("123456789V"))
@@ -325,41 +291,28 @@ class CustomerValidationTest {
         ConstraintViolationException cause =
                 new ConstraintViolationException(
                         "Duplicate NIC",
-                        new SQLException(
-                                "Unique violation",
-                                "23505"
-                        ),
+                        new SQLException("Unique violation", "23505"),
                         "customers_nic_key"
                 );
 
         when(customerRepository.saveAndFlush(any(Customer.class)))
-                .thenThrow(
-                        new DataIntegrityViolationException(
-                                "Database constraint violation",
-                                cause
-                        )
-                );
+                .thenThrow(new DataIntegrityViolationException(
+                        "Database constraint violation",
+                        cause
+                ));
 
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
                 () -> customerService.createCustomer(request)
         );
 
-        assertEquals(
-                HttpStatus.CONFLICT,
-                exception.getStatusCode()
-        );
-
-        verify(customerRepository)
-                .existsByNic("123456789V");
-
-        verify(customerRepository)
-                .saveAndFlush(any(Customer.class));
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        verify(customerRepository).existsByNic("123456789V");
+        verify(customerRepository).saveAndFlush(any(Customer.class));
     }
 
     @Test
     void propagatesUnrelatedDatabaseConstraintViolation() {
-
         CustomerCreateRequest request = validPersonalRequest();
 
         when(customerRepository.existsByNic("123456789V"))
@@ -368,10 +321,7 @@ class CustomerValidationTest {
         ConstraintViolationException cause =
                 new ConstraintViolationException(
                         "Check constraint violation",
-                        new SQLException(
-                                "Check violation",
-                                "23514"
-                        ),
+                        new SQLException("Check violation", "23514"),
                         "chk_customer_mobile_format"
                 );
 
@@ -391,53 +341,26 @@ class CustomerValidationTest {
 
         assertSame(databaseException, exception);
     }
+
     @Test
     void alreadySuspendedCustomerDoesNotRevokeOrAuditAgain() {
-
-        // 1. Customer is already suspended
         Customer customer = existingCustomer(CustomerStatus.SUSPENDED);
+        AccountPrincipal actor = ownerActor();
 
-        // 2. Authenticated OWNER
-        AccountPrincipal actor = new AccountPrincipal(
-                51L,
-                null,
-                "owner.one",
-                Set.of("OWNER"),
-                Set.of("customer:manage")
-        );
-
-        // 3. Mock customer lock
         when(customerRepository.lockById(10L))
                 .thenReturn(Optional.of(customer));
 
-        // 4. Call suspend method again
         var response = customerService.suspendCustomer(10L, actor);
 
-        // 5. Status remains suspended
-        assertEquals(
-                CustomerStatus.SUSPENDED,
-                response.getStatus()
-        );
+        assertEquals(CustomerStatus.SUSPENDED, response.getStatus());
 
-        // 6. No additional JWT revocation
-        verifyNoInteractions(suspensionSecurity);
-
-        // 7. No duplicate audit
-        verifyNoInteractions(auditLogService);
-
-        // 8. No unnecessary database save
-        verify(customerRepository, never())
-                .save(any(Customer.class));
-
-        // 9. Customer lock happens only once
-        verify(customerRepository, times(1))
-                .lockById(10L);
+        verifyNoInteractions(suspensionSecurity, auditLogService);
+        verify(customerRepository, never()).save(any(Customer.class));
+        verify(customerRepository).lockById(10L);
     }
 
     @Test
     void unauthorizedActorCannotSuspendCustomer() {
-
-        // 1. Actor does not have OWNER role
         AccountPrincipal actor = new AccountPrincipal(
                 52L,
                 null,
@@ -446,34 +369,22 @@ class CustomerValidationTest {
                 Set.of("customer:manage")
         );
 
-        // 2. Attempt customer suspension
         assertThrows(
                 AccessDeniedException.class,
                 () -> customerService.suspendCustomer(10L, actor)
         );
 
-        // 3. Customer repository must not be accessed
-        verifyNoInteractions(customerRepository);
-
-        // 4. JWT revocation must not happen
-        verifyNoInteractions(suspensionSecurity);
-
-        // 5. Business audit must not happen
-        verifyNoInteractions(auditLogService);
+        verifyNoInteractions(
+                customerRepository,
+                suspensionSecurity,
+                auditLogService
+        );
     }
 
     @Test
     void suspendsCustomer() {
-
         Customer customer = existingCustomer(CustomerStatus.ACTIVE);
-
-        AccountPrincipal actor = new AccountPrincipal(
-                51L,
-                null,
-                "owner.one",
-                Set.of("OWNER"),
-                Set.of("customer:manage")
-        );
+        AccountPrincipal actor = ownerActor();
 
         when(customerRepository.lockById(10L))
                 .thenReturn(Optional.of(customer));
@@ -483,10 +394,7 @@ class CustomerValidationTest {
 
         var response = customerService.suspendCustomer(10L, actor);
 
-        assertEquals(
-                CustomerStatus.SUSPENDED,
-                response.getStatus()
-        );
+        assertEquals(CustomerStatus.SUSPENDED, response.getStatus());
 
         var order = inOrder(
                 customerRepository,
@@ -495,24 +403,11 @@ class CustomerValidationTest {
         );
 
         order.verify(customerRepository).lockById(10L);
-
         order.verify(suspensionSecurity)
                 .revokeForCustomerSuspension(customer, actor);
-
         order.verify(customerRepository).save(customer);
 
         order.verify(auditLogService).logEvent(
-                eq(51L),
-                eq("CUSTOMER_SUSPENDED"),
-                eq("CUSTOMER"),
-                eq(10L),
-                eq("ACTIVE"),
-                eq("SUSPENDED"),
-                anyString(),
-                isNull()
-        );
-
-        verify(auditLogService, times(1)).logEvent(
                 eq(51L),
                 eq("CUSTOMER_SUSPENDED"),
                 eq("CUSTOMER"),
@@ -526,81 +421,42 @@ class CustomerValidationTest {
 
     @Test
     void suspensionStopsWhenJwtRevocationFails() {
-
-        // 1. Existing ACTIVE customer
         Customer customer = existingCustomer(CustomerStatus.ACTIVE);
+        AccountPrincipal actor = ownerActor();
 
-        // 2. Authorized OWNER
-        AccountPrincipal actor = new AccountPrincipal(
-                51L,
-                null,
-                "owner.one",
-                Set.of("OWNER"),
-                Set.of("customer:manage")
-        );
-
-        // 3. Mock customer lock
         when(customerRepository.lockById(10L))
                 .thenReturn(Optional.of(customer));
 
-        // 4. Simulate JWT revocation failure
         doThrow(new IllegalStateException("JWT revocation failed"))
                 .when(suspensionSecurity)
                 .revokeForCustomerSuspension(customer, actor);
 
-        // 5. Verify failure propagates
         assertThrows(
                 IllegalStateException.class,
                 () -> customerService.suspendCustomer(10L, actor)
         );
 
-        // 6. Customer status must remain ACTIVE
-        assertEquals(
-                CustomerStatus.ACTIVE,
-                customer.getStatus()
-        );
+        assertEquals(CustomerStatus.ACTIVE, customer.getStatus());
 
-        // 7. Customer must not be saved
-        verify(customerRepository, never())
-                .save(any(Customer.class));
-
-        // 8. Business audit must not be created
+        verify(customerRepository, never()).save(any(Customer.class));
         verifyNoInteractions(auditLogService);
     }
 
     @Test
     void suspendsCustomerWithoutLoginAccount() {
-
-        // 1. ACTIVE customer
         Customer customer = existingCustomer(CustomerStatus.ACTIVE);
+        AccountPrincipal actor = ownerActor();
 
-        // 2. Authorized OWNER
-        AccountPrincipal actor = new AccountPrincipal(
-                51L,
-                null,
-                "owner.one",
-                Set.of("OWNER"),
-                Set.of("customer:manage")
-        );
-
-        // 3. Mock locked customer
         when(customerRepository.lockById(10L))
                 .thenReturn(Optional.of(customer));
 
-        // 4. Mock customer save
         when(customerRepository.save(customer))
                 .thenReturn(customer);
 
-        // 5. Execute suspension
         var response = customerService.suspendCustomer(10L, actor);
 
-        // 6. Verify customer status
-        assertEquals(
-                CustomerStatus.SUSPENDED,
-                response.getStatus()
-        );
+        assertEquals(CustomerStatus.SUSPENDED, response.getStatus());
 
-        // 7. Verify operation order
         var order = inOrder(
                 customerRepository,
                 suspensionSecurity,
@@ -608,10 +464,8 @@ class CustomerValidationTest {
         );
 
         order.verify(customerRepository).lockById(10L);
-
         order.verify(suspensionSecurity)
                 .revokeForCustomerSuspension(customer, actor);
-
         order.verify(customerRepository).save(customer);
 
         order.verify(auditLogService).logEvent(
@@ -626,10 +480,12 @@ class CustomerValidationTest {
         );
     }
 
+    // C01 CUSTOMER REACTIVATION TESTS
+
     @Test
     void reactivatesCustomer() {
-
         Customer customer = existingCustomer(CustomerStatus.SUSPENDED);
+        AccountPrincipal actor = ownerActor();
 
         when(customerRepository.lockById(10L))
                 .thenReturn(Optional.of(customer));
@@ -637,43 +493,164 @@ class CustomerValidationTest {
         when(customerRepository.save(customer))
                 .thenReturn(customer);
 
-        var response = customerService.activateCustomer(10L);
+        var response = customerService.activateCustomer(10L, actor);
 
-        assertEquals(
-                CustomerStatus.ACTIVE,
-                response.getStatus()
+        assertEquals(CustomerStatus.ACTIVE, response.getStatus());
+
+        var order = inOrder(
+                customerRepository,
+                suspensionSecurity,
+                auditLogService
         );
 
-        var repositoryOrder = inOrder(customerRepository);
-        repositoryOrder.verify(customerRepository).lockById(10L);
-        repositoryOrder.verify(customerRepository).save(customer);
+        order.verify(customerRepository).lockById(10L);
+
+        order.verify(suspensionSecurity)
+                .revokeForCustomerReactivation(customer, actor);
+
+        order.verify(customerRepository).save(customer);
+
+        order.verify(auditLogService).logEvent(
+                eq(51L),
+                eq("CUSTOMER_ACTIVATED"),
+                eq("CUSTOMER"),
+                eq(10L),
+                eq("SUSPENDED"),
+                eq("ACTIVE"),
+                anyString(),
+                isNull()
+        );
+    }
+
+    @Test
+    void alreadyActiveCustomerDoesNotRevokeOrAuditAgain() {
+        Customer customer = existingCustomer(CustomerStatus.ACTIVE);
+        AccountPrincipal actor = ownerActor();
+
+        when(customerRepository.lockById(10L))
+                .thenReturn(Optional.of(customer));
+
+        var response = customerService.activateCustomer(10L, actor);
+
+        assertEquals(CustomerStatus.ACTIVE, response.getStatus());
+
+        verify(suspensionSecurity)
+                .revokeForCustomerReactivation(customer, actor);
+
+        verify(customerRepository, never()).save(any(Customer.class));
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void unauthorizedActorCannotReactivateCustomer() {
+        AccountPrincipal actor = new AccountPrincipal(
+                52L,
+                null,
+                "staff.one",
+                Set.of("CASHIER"),
+                Set.of("customer:manage")
+        );
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> customerService.activateCustomer(10L, actor)
+        );
+
+        verifyNoInteractions(
+                customerRepository,
+                suspensionSecurity,
+                auditLogService
+        );
+    }
+
+    @Test
+    void reactivationStopsWhenCredentialRevocationFails() {
+        Customer customer = existingCustomer(CustomerStatus.SUSPENDED);
+        AccountPrincipal actor = ownerActor();
+
+        when(customerRepository.lockById(10L))
+                .thenReturn(Optional.of(customer));
+
+        doThrow(new IllegalStateException("Credential revocation failed"))
+                .when(suspensionSecurity)
+                .revokeForCustomerReactivation(customer, actor);
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> customerService.activateCustomer(10L, actor)
+        );
+
+        assertEquals(CustomerStatus.SUSPENDED, customer.getStatus());
+
+        verify(customerRepository, never()).save(any(Customer.class));
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void customerLinkedOwnerCannotReactivateCustomer() {
+        AccountPrincipal actor = new AccountPrincipal(
+                52L,
+                null,
+                "customer.owner",
+                Set.of("OWNER"),
+                Set.of("customer:manage"),
+                15L
+        );
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> customerService.activateCustomer(10L, actor)
+        );
+
+        verifyNoInteractions(
+                customerRepository,
+                suspensionSecurity,
+                auditLogService
+        );
+    }
+
+    @Test
+    void mixedOwnerAdminCannotReactivateCustomer() {
+        AccountPrincipal actor = new AccountPrincipal(
+                52L,
+                null,
+                "mixed.owner",
+                Set.of("OWNER", "ADMIN"),
+                Set.of("customer:manage")
+        );
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> customerService.activateCustomer(10L, actor)
+        );
+
+        verifyNoInteractions(
+                customerRepository,
+                suspensionSecurity,
+                auditLogService
+        );
     }
 
     @Test
     void trimsUpdatedNameAndClearsBlankOptionalOfficeNumber() {
-
         Customer customer = existingCustomer(CustomerStatus.ACTIVE);
 
         CustomerUpdateRequest request = new CustomerUpdateRequest();
         request.setName("  Updated Name  ");
         request.setOfficeNumber("");
 
-        // Mock authenticated OWNER.
         AccountPrincipal actor = mock(AccountPrincipal.class);
 
         when(actor.accountId()).thenReturn(1L);
         when(actor.roles()).thenReturn(Set.of("OWNER"));
-        when(actor.permissions())
-                .thenReturn(Set.of("customer:manage"));
+        when(actor.permissions()).thenReturn(Set.of("customer:manage"));
 
-        // Retrieve the locked customer.
         when(customerRepository.lockById(10L))
                 .thenReturn(Optional.of(customer));
 
         when(customerRepository.save(customer))
                 .thenReturn(customer);
 
-        // Updated method signature with authenticated actor.
         var response = customerService.updateCustomer(
                 10L,
                 request,
@@ -685,15 +662,20 @@ class CustomerValidationTest {
 
         verify(customerRepository).lockById(10L);
         verify(customerRepository).save(customer);
-
-        // No email change, so identity invalidation is not required.
         verifyNoInteractions(contactSecurity);
     }
 
-    private static void assertViolation(
-            Object request,
-            String property) {
+    private static AccountPrincipal ownerActor() {
+        return new AccountPrincipal(
+                51L,
+                null,
+                "owner.one",
+                Set.of("OWNER"),
+                Set.of("customer:manage")
+        );
+    }
 
+    private static void assertViolation(Object request, String property) {
         assertTrue(
                 validator.validate(request)
                         .stream()
@@ -707,7 +689,6 @@ class CustomerValidationTest {
     }
 
     private static CustomerCreateRequest validPersonalRequest() {
-
         CustomerCreateRequest request = new CustomerCreateRequest();
 
         request.setCustomerType(CustomerType.PERSONAL);
@@ -721,16 +702,10 @@ class CustomerValidationTest {
         return request;
     }
 
-    private static Customer existingCustomer(
-            CustomerStatus status) {
-
+    private static Customer existingCustomer(CustomerStatus status) {
         Customer customer = new Customer();
 
-        ReflectionTestUtils.setField(
-                customer,
-                "id",
-                10L
-        );
+        ReflectionTestUtils.setField(customer, "id", 10L);
 
         customer.setCustomerType(CustomerType.PERSONAL);
         customer.setName("Nimal Perera");

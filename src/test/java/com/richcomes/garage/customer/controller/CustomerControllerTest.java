@@ -1,23 +1,42 @@
 package com.richcomes.garage.customer.controller;
 
+import com.richcomes.garage.auth.config.JwtConfig;
+import com.richcomes.garage.auth.config.SecurityConfig;
+import com.richcomes.garage.auth.entity.Permission;
+import com.richcomes.garage.auth.entity.Role;
+import com.richcomes.garage.auth.entity.UserAccount;
+import com.richcomes.garage.auth.repository.UserAccountRepository;
+import com.richcomes.garage.auth.security.AccountJwtAuthenticationConverter;
+import com.richcomes.garage.auth.security.AccountPrincipal;
+import com.richcomes.garage.auth.security.SecurityErrorHandlers;
+import com.richcomes.garage.auth.service.AccessTokenService;
 import com.richcomes.garage.customer.dto.CustomerResponse;
 import com.richcomes.garage.customer.enums.CustomerStatus;
 import com.richcomes.garage.customer.enums.CustomerType;
 import com.richcomes.garage.customer.service.CustomerService;
+import com.richcomes.garage.employee.entity.Employee;
+import com.richcomes.garage.employee.entity.EmployeePosition;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.ComponentScan;
-import org.springframework.context.annotation.FilterType;
-import com.richcomes.garage.auth.config.SecurityConfig;
-import com.richcomes.garage.auth.security.AccountJwtAuthenticationConverter;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
-import com.richcomes.garage.auth.security.AccountPrincipal;
-import java.util.Set;
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -28,27 +47,57 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// Controller-only tests: security policies are tested separately in SecurityFlowTest.
-// Exclude the production JWT filter, which requires a full JPA account repository.
-@WebMvcTest(value = CustomerController.class,
-    excludeFilters = @ComponentScan.Filter(
-        type = FilterType.ASSIGNABLE_TYPE,
-        classes = {SecurityConfig.class, AccountJwtAuthenticationConverter.class}))
-@AutoConfigureMockMvc(addFilters = false)
+@WebMvcTest(value = CustomerController.class, properties = {
+        "JWT_PUBLIC_KEY_PEM_BASE64=", "JWT_PRIVATE_KEY_PEM_BASE64="
+})
+@ActiveProfiles("test")
+@Import({SecurityConfig.class, JwtConfig.class, AccountJwtAuthenticationConverter.class,
+        SecurityErrorHandlers.class, AccessTokenService.class})
 class CustomerControllerTest {
+
+    private static final AccountPrincipal OWNER = new AccountPrincipal(
+            51L,
+            UUID.fromString("00000000-0000-0000-0000-000000000051"),
+            "owner.one",
+            Set.of("OWNER"),
+            Set.of("customer:read", "customer:register", "customer:manage")
+    );
 
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private AccessTokenService tokens;
+
     @MockitoBean
     private CustomerService customerService;
 
+    @MockitoBean
+    private UserAccountRepository accounts;
+
+    private String ownerBearer;
+
+    @BeforeEach
+    void authenticateOwner() {
+        var employee = new Employee();
+        ReflectionTestUtils.setField(employee, "id", OWNER.employeeId());
+        employee.setPosition(EmployeePosition.OWNER);
+        var account = new UserAccount(employee, OWNER.username(), "synthetic-hash");
+        ReflectionTestUtils.setField(account, "id", OWNER.accountId());
+        var ownerRole = new Role("OWNER", "Owner");
+        OWNER.permissions().forEach(permission -> ownerRole.grantPermission(new Permission(permission, permission)));
+        account.assignRole(ownerRole);
+        account.enable();
+        when(accounts.findOneById(OWNER.accountId())).thenReturn(Optional.of(account));
+        ownerBearer = "Bearer " + tokens.issue(account.getId(), account.getCredentialVersion()).accessToken();
+    }
+
     @Test
     void createCustomerReturnsCreatedCustomer() throws Exception {
-        when(customerService.createCustomer(org.mockito.ArgumentMatchers.any()))
+        when(customerService.createCustomer(any()))
                 .thenReturn(customer(1L, CustomerStatus.ACTIVE));
 
-        mockMvc.perform(post("/api/v1/customers")
+        performAsOwner(post("/api/v1/customers")
                         .contentType("application/json")
                         .content("""
                                 {
@@ -69,7 +118,7 @@ class CustomerControllerTest {
 
     @Test
     void createCustomerRejectsInvalidRequest() throws Exception {
-        mockMvc.perform(post("/api/v1/customers")
+        performAsOwner(post("/api/v1/customers")
                         .contentType("application/json")
                         .content("""
                                 {
@@ -92,7 +141,7 @@ class CustomerControllerTest {
         when(customerService.getAllCustomers())
                 .thenReturn(List.of(customer(1L, CustomerStatus.ACTIVE)));
 
-        mockMvc.perform(get("/api/v1/customers"))
+        performAsOwner(get("/api/v1/customers"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(1))
                 .andExpect(jsonPath("$[0].name").value("Alex Customer"));
@@ -103,7 +152,7 @@ class CustomerControllerTest {
         when(customerService.getCustomerById(1L))
                 .thenReturn(customer(1L, CustomerStatus.ACTIVE));
 
-        mockMvc.perform(get("/api/v1/customers/1"))
+        performAsOwner(get("/api/v1/customers/1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(1));
     }
@@ -113,7 +162,7 @@ class CustomerControllerTest {
         when(customerService.getCustomerByNic("123456789V"))
                 .thenReturn(customer(1L, CustomerStatus.ACTIVE));
 
-        mockMvc.perform(get("/api/v1/customers/nic/123456789V"))
+        performAsOwner(get("/api/v1/customers/nic/123456789V"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.nic").value("123456789V"));
     }
@@ -123,7 +172,7 @@ class CustomerControllerTest {
         when(customerService.searchCustomersByName("Alex"))
                 .thenReturn(List.of(customer(1L, CustomerStatus.ACTIVE)));
 
-        mockMvc.perform(get("/api/v1/customers/search").param("name", "Alex"))
+        performAsOwner(get("/api/v1/customers/search").param("name", "Alex"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].name").value("Alex Customer"));
     }
@@ -131,12 +180,12 @@ class CustomerControllerTest {
     @Test
     void updateCustomerReturnsUpdatedCustomer() throws Exception {
         when(customerService.updateCustomer(
-                org.mockito.ArgumentMatchers.eq(1L),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any()))
+                eq(1L),
+                any(),
+                any()))
                 .thenReturn(customer(1L, CustomerStatus.ACTIVE));
 
-        mockMvc.perform(put("/api/v1/customers/1")
+        performAsOwner(put("/api/v1/customers/1")
                         .contentType("application/json")
                         .content("""
                                 {
@@ -150,7 +199,7 @@ class CustomerControllerTest {
 
     @Test
     void updateCustomerRejectsInvalidRequest() throws Exception {
-        mockMvc.perform(put("/api/v1/customers/1")
+        performAsOwner(put("/api/v1/customers/1")
                         .contentType("application/json")
                         .content("""
                                 {
@@ -191,16 +240,21 @@ class CustomerControllerTest {
         verify(customerService).suspendCustomer(1L, actor);
     }
 
+
     @Test
     void activateCustomerReturnsActiveCustomer() throws Exception {
-        when(customerService.activateCustomer(1L))
+        when(customerService.activateCustomer(1L, OWNER))
                 .thenReturn(customer(1L, CustomerStatus.ACTIVE));
 
-        mockMvc.perform(patch("/api/v1/customers/1/activate"))
+        performAsOwner(patch("/api/v1/customers/1/activate"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
 
-        verify(customerService).activateCustomer(1L);
+        verify(customerService).activateCustomer(1L, OWNER);
+    }
+
+    private ResultActions performAsOwner(MockHttpServletRequestBuilder request) throws Exception {
+        return mockMvc.perform(request.header(HttpHeaders.AUTHORIZATION, ownerBearer));
     }
 
     private CustomerResponse customer(Long id, CustomerStatus status) {

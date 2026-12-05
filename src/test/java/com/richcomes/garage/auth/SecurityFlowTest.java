@@ -746,7 +746,15 @@ class SecurityFlowTest {
                                 actor.permissions().contains("customer:manage")
                 )
         );
-        verify(customerService).activateCustomer(9L);
+        verify(customerService).activateCustomer(
+                eq(9L),
+                argThat(actor ->
+                        actor != null
+                                && Long.valueOf(42L).equals(actor.accountId())
+                                && actor.roles().contains("OWNER")
+                                && actor.permissions().contains("customer:manage")
+                )
+        );
     }
 
     @Test
