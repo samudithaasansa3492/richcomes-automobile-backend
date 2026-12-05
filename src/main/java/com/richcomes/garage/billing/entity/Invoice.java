@@ -96,6 +96,41 @@ public class Invoice {
         return status;
     }
 
+    public void markPaid() {
+        if (status != InvoiceStatus.ISSUED) {
+            throw new IllegalStateException(
+                    "Only issued invoices can be marked as paid"
+            );
+        }
+        status = InvoiceStatus.PAID;
+    }
+
+    public void issue(String allocatedNumber) {
+        if (status != InvoiceStatus.DRAFT) {
+            throw new IllegalStateException(
+                    "Only draft invoices can be issued"
+            );
+        }
+
+        if (invoiceNo == null || invoiceNo.isBlank()) {
+            if (allocatedNumber == null || allocatedNumber.isBlank()) {
+                throw new IllegalStateException("An invoice number is required for issuance");
+            }
+            invoiceNo = allocatedNumber;
+        }
+        status = InvoiceStatus.ISSUED;
+    }
+
+    public void cancel() {
+        if (status != InvoiceStatus.DRAFT) {
+            throw new IllegalStateException(
+                    "Only draft invoices can be cancelled"
+            );
+        }
+
+        status = InvoiceStatus.CANCELLED;
+    }
+
     public BigDecimal getSubtotal() {
         return subtotal;
     }

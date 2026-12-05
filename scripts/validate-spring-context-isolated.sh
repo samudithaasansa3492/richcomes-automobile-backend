@@ -306,7 +306,7 @@ if env -i \
     RICHCOMES_LOCAL_PG_TESTS=YES \
     ./mvnw -B \
     -Djava.io.tmpdir="$TEST_TMP_NATIVE" \
-    -Dtest=GarageApplicationTests,ServiceCategoryControllerTest,CashierPermissionPostgresIT,CustomerContactSecurityPostgresIT,CustomerCreationPostgresIT,CustomerReonboardingPostgresIT,AppointmentNotCompletedPostgresIT \
+    -Dtest=GarageApplicationTests,ServiceCategoryControllerTest,CashierPermissionPostgresIT,CustomerContactSecurityPostgresIT,CustomerCreationPostgresIT,CustomerReonboardingPostgresIT,AppointmentNotCompletedPostgresIT,BillingConcurrencyPostgresIT \
     -Dspring.flyway.enabled="$SPRING_FLYWAY_FLAG" \
     -Dspring.jpa.hibernate.ddl-auto=none \
     -Dspring.datasource.url="$URL" \
