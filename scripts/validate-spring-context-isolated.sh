@@ -353,6 +353,122 @@ if [[ "${OSTYPE:-}" != msys* && "${OSTYPE:-}" != cygwin* ]]; then
     docker exec -i "$NAME" psql -X -v ON_ERROR_STOP=1 \
         -h /var/run/postgresql -U postgres -d richcomes_context \
         < docs/integration/disposable-schema-reconciliation-rehearsal.sql
+
+    # Validation-only numbering proof. This schema is deliberately separate
+    # from garage; no production sequence, migration or Java mapping is added.
+    # Use only the container created above, never a supplied database address.
+    numbering_psql() {
+        local app="$1"
+        shift
+        docker exec -i -e "PGAPPNAME=$app" "$NAME" \
+            psql -X -qAt -v ON_ERROR_STOP=1 \
+            -h /var/run/postgresql -U postgres -d richcomes_context "$@"
+    }
+
+    echo "=== Proposed job numbering: independent concurrent sessions ==="
+    numbering_psql numbering_setup <<'SQL'
+BEGIN;
+SET LOCAL statement_timeout='10s';
+SET LOCAL lock_timeout='5s';
+SELECT 1 / CASE WHEN current_database()='richcomes_context'
+    AND inet_server_addr() IS NULL AND current_user='postgres'
+    AND (SELECT count(*) FROM public.flyway_schema_history)=33
+    AND NOT EXISTS (SELECT 1 FROM public.flyway_schema_history WHERE NOT success)
+    AND to_regnamespace('richcomes_numbering_rehearsal') IS NULL
+    THEN 1 ELSE 0 END;
+CREATE SCHEMA richcomes_numbering_rehearsal;
+CREATE SEQUENCE richcomes_numbering_rehearsal.job_no_seq AS BIGINT CACHE 1;
+CREATE FUNCTION richcomes_numbering_rehearsal.format_number(n bigint)
+RETURNS text LANGUAGE sql IMMUTABLE STRICT
+AS $ SELECT 'JOB-' || lpad(n::text,greatest(4,length(n::text)),'0') $;
+CREATE TABLE richcomes_numbering_rehearsal.jobs (
+    job_no text PRIMARY KEY DEFAULT richcomes_numbering_rehearsal.format_number(
+        nextval('richcomes_numbering_rehearsal.job_no_seq'::regclass)),
+    fixture text NOT NULL UNIQUE
+);
+INSERT INTO richcomes_numbering_rehearsal.jobs(job_no,fixture) VALUES
+    ('JOB-0001','legacy-1'),('JOB-9999','legacy-9999'),('JOB-10000','legacy-10000');
+SELECT setval('richcomes_numbering_rehearsal.job_no_seq',
+    (SELECT max(substring(job_no FROM 5)::bigint)
+     FROM richcomes_numbering_rehearsal.jobs),true);
+COMMIT;
+SQL
+
+    # A holds an uncommitted insert while B independently inserts and proves
+    # A's row remains invisible. B must not wait for A's commit to allocate.
+    numbering_psql numbering_worker_a > "$ROOT/numbering-a.log" 2>&1 <<'SQL' &
+BEGIN;
+SET LOCAL statement_timeout='25s';
+SET LOCAL lock_timeout='5s';
+INSERT INTO richcomes_numbering_rehearsal.jobs(fixture) VALUES ('worker-a');
+SELECT pg_sleep(12);
+COMMIT;
+SQL
+    number_worker_pid=$!
+    number_overlap_ready=0
+    for _ in $(seq 1 40); do
+        if numbering_psql numbering_observer -c \
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name='numbering_worker_a' AND wait_event='PgSleep')" |
+            grep -qx t; then
+            number_overlap_ready=1
+            break
+        fi
+        sleep 0.2
+    done
+    if [[ "$number_overlap_ready" -ne 1 ]]; then
+        cat "$ROOT/numbering-a.log"
+        echo "FAIL: did not observe first uncommitted allocation"
+        exit 1
+    fi
+    numbering_psql numbering_worker_b <<'SQL'
+BEGIN;
+SET LOCAL statement_timeout='4s';
+SET LOCAL lock_timeout='3s';
+SELECT 1 / CASE WHEN NOT EXISTS
+    (SELECT 1 FROM richcomes_numbering_rehearsal.jobs WHERE fixture='worker-a')
+    THEN 1 ELSE 0 END;
+INSERT INTO richcomes_numbering_rehearsal.jobs(fixture) VALUES ('worker-b');
+SELECT 1 / CASE WHEN NOT EXISTS
+    (SELECT 1 FROM richcomes_numbering_rehearsal.jobs WHERE fixture='worker-a')
+    THEN 1 ELSE 0 END;
+COMMIT;
+SQL
+    if ! wait "$number_worker_pid"; then
+        cat "$ROOT/numbering-a.log"
+        exit 1
+    fi
+
+    numbering_psql numbering_assert <<'SQL'
+BEGIN;
+SET LOCAL statement_timeout='10s';
+SET LOCAL lock_timeout='5s';
+SELECT 1 / CASE WHEN
+    (SELECT job_no FROM richcomes_numbering_rehearsal.jobs WHERE fixture='worker-a')='JOB-10001'
+    AND (SELECT job_no FROM richcomes_numbering_rehearsal.jobs WHERE fixture='worker-b')='JOB-10002'
+    AND (SELECT count(*) FROM richcomes_numbering_rehearsal.jobs)=5
+    AND (SELECT job_no FROM richcomes_numbering_rehearsal.jobs WHERE fixture='legacy-9999')='JOB-9999'
+    AND (SELECT job_no FROM richcomes_numbering_rehearsal.jobs WHERE fixture='legacy-10000')='JOB-10000'
+    THEN 1 ELSE 0 END;
+INSERT INTO richcomes_numbering_rehearsal.jobs(fixture) VALUES ('rolled-back');
+ROLLBACK;
+BEGIN;
+SET LOCAL statement_timeout='10s';
+SET LOCAL lock_timeout='5s';
+INSERT INTO richcomes_numbering_rehearsal.jobs(fixture) VALUES ('after-rollback');
+SELECT 1 / CASE WHEN
+    (SELECT job_no FROM richcomes_numbering_rehearsal.jobs WHERE fixture='after-rollback')='JOB-10004'
+    AND NOT EXISTS (SELECT 1 FROM richcomes_numbering_rehearsal.jobs WHERE fixture='rolled-back')
+    AND (SELECT count(*) FROM richcomes_numbering_rehearsal.jobs)=6
+    THEN 1 ELSE 0 END;
+DROP TABLE richcomes_numbering_rehearsal.jobs;
+DROP SEQUENCE richcomes_numbering_rehearsal.job_no_seq;
+DROP FUNCTION richcomes_numbering_rehearsal.format_number(bigint);
+DROP SCHEMA richcomes_numbering_rehearsal;
+COMMIT;
+SELECT 1 / CASE WHEN to_regnamespace('richcomes_numbering_rehearsal') IS NULL
+    THEN 1 ELSE 0 END;
+SQL
+    echo "PASS: independent concurrent sequence allocations, legacy suffix boundary, rollback gap and fixture cleanup"
 fi
 
 echo "PASS: no shared Supabase connection was configured"
