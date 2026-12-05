@@ -27,6 +27,49 @@ import com.richcomes.garage.billing.dto.PaymentSummaryResponse;
 class PaymentServiceTest {
 
     @Test
+    void returnsFalseWhenJobHasNoActiveInvoice() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        var service = new PaymentService(invoices, payments);
+
+        when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
+                10, InvoiceStatus.CANCELLED)).thenReturn(Optional.empty());
+
+        assertEquals(false, service.hasFullyPaidInvoiceForJob(10L));
+        verifyNoInteractions(payments);
+    }
+
+    @Test
+    void returnsFalseForAnIssuedInvoiceWithPartialPayment() {
+        assertSettlement(InvoiceStatus.ISSUED, "40.00", false);
+    }
+
+    @Test
+    void returnsTrueWhenPaidInvoiceMatchesRecordedPayments() {
+        assertSettlement(InvoiceStatus.PAID, "100.0", true);
+    }
+
+    @Test
+    void returnsFalseWhenPaidInvoiceDoesNotMatchRecordedPayments() {
+        assertSettlement(InvoiceStatus.PAID, "99.99", false);
+    }
+
+    private void assertSettlement(InvoiceStatus status, String paid, boolean expected) {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        var service = new PaymentService(invoices, payments);
+        Invoice invoice = mock(Invoice.class);
+        when(invoice.getStatus()).thenReturn(status);
+        when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
+                10, InvoiceStatus.CANCELLED)).thenReturn(Optional.of(invoice));
+        when(invoice.getId()).thenReturn(42L);
+        when(invoice.getTotalAmount()).thenReturn(new BigDecimal("100.00"));
+        when(payments.sumAmountByInvoiceId(42L)).thenReturn(new BigDecimal(paid));
+
+        assertEquals(expected, service.hasFullyPaidInvoiceForJob(10L));
+    }
+
+    @Test
     void recordsPartialPayment() {
         InvoiceRepository invoices = mock(InvoiceRepository.class);
         PaymentRepository payments = mock(PaymentRepository.class);

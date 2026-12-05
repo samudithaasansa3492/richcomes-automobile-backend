@@ -150,8 +150,35 @@ class BillingConcurrencyPostgresIT {
         return new CompletedJob(jobId, customerId);
     }
 
-    private long createInvoice(String status) {
+    @Test
+    void verifiesJobSettlementOnlyAfterFullPaymentCommits() {
         var fixture = createCompletedJob();
+        assertEquals(false, payments.hasFullyPaidInvoiceForJob(fixture.jobId()));
+
+        long invoiceId = createInvoice(fixture, "DRAFT");
+        invoices.issueInvoice(invoiceId);
+        pay(invoiceId, "40.00", "PARTIAL");
+        assertEquals(false, payments.hasFullyPaidInvoiceForJob(fixture.jobId()));
+
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            pay(invoiceId, "60.00", "FINAL");
+            status.setRollbackOnly();
+        });
+        assertEquals(false, payments.hasFullyPaidInvoiceForJob(fixture.jobId()));
+        assertPaymentState(invoiceId, "40.00", "ISSUED");
+
+        pay(invoiceId, "60.00", "FINAL");
+        assertEquals(true, payments.hasFullyPaidInvoiceForJob(fixture.jobId()));
+        assertEquals("PAID", sql.queryForObject(
+                "SELECT status FROM garage.sales_invoices WHERE id = ?",
+                String.class, invoiceId));
+    }
+
+    private long createInvoice(String status) {
+        return createInvoice(createCompletedJob(), status);
+    }
+
+    private long createInvoice(CompletedJob fixture, String status) {
         return sql.queryForObject("""
                 INSERT INTO garage.sales_invoices (service_job_id, customer_id, status, subtotal, total_amount)
                 VALUES (?, ?, ?, 100.00, 100.00) RETURNING id
