@@ -380,7 +380,7 @@ CREATE SCHEMA richcomes_numbering_rehearsal;
 CREATE SEQUENCE richcomes_numbering_rehearsal.job_no_seq AS BIGINT CACHE 1;
 CREATE FUNCTION richcomes_numbering_rehearsal.format_number(n bigint)
 RETURNS text LANGUAGE sql IMMUTABLE STRICT
-AS $ SELECT 'JOB-' || lpad(n::text,greatest(4,length(n::text)),'0') $;
+RETURN 'JOB-' || lpad(n::text,greatest(4,length(n::text)),'0');
 CREATE TABLE richcomes_numbering_rehearsal.jobs (
     job_no text PRIMARY KEY DEFAULT richcomes_numbering_rehearsal.format_number(
         nextval('richcomes_numbering_rehearsal.job_no_seq'::regclass)),
