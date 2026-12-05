@@ -1,5 +1,5 @@
 # Central integration contract and schema requirements register
-Status: REVISED COORDINATION PROPOSAL — 4 December 2026. Records reported agreements and conditional implementation decisions. Not final acceptance, migration allocation, hosted access, merge or release approval. See section 7 for updated candidate evidence and outstanding decisions.
+Status: REVISION 04 COORDINATION PROPOSAL — 5 December 2026. Section 8 is the current execution register and supersedes older status/evidence. Records reported agreements and conditional implementation decisions. Not final acceptance, migration allocation, hosted access, merge or release approval. See section 7 for updated candidate evidence and outstanding decisions.
 
 ## 1. Pinned evidence and scope
 
@@ -105,3 +105,64 @@ Business schedules, dates and report day boundaries use Asia/Colombo with inject
 #97 AuditActor is attribution, not authorization. Same authenticated USER principal for staff-triggered job/history/reminder writes, including nested calls. Existing V11 USER bridge requires transaction; SYSTEM/GUEST writes refused until separately approved persistence schema. Do not substitute arbitrary positive system ID. Preserve separate security audit. Legacy provenance unverified unless evidence exists. Actual rollback, privacy and concurrent history tests remain required.
 
 Member04 reports acceptance of #93 review corrections; new commit and independent Inventory PG run pending. Member05 confirmed restored reporting methods and CI; real billing concurrency pending. Member06 acknowledges priorities; published scoped implementation/evidence pending. #95 characterized current service:create part issue and service:update job status boundary; Member01/03/04/05 must decide action-specific permissions before release, no broadening authorized. Member02 legacy revocation agreement pending. Ownership transfer/schema/privacy and timestamp compatibility remain proposals, not final implementation approval. No migration number or hosted access authorized.
+
+
+## 8. Release execution register — 5 December 2026 (Revision 04)
+
+This section supersedes outdated evidence/status in sections 1, 5 and 7; earlier sections are retained as historical design context. All proposals remain conditional. This revision authorizes no merge, shared Supabase access, schema migration, endpoint activation or deployment.
+
+### 8.1 Candidate evidence and ownership
+
+| Gate | Pinned evidence | Current decision |
+|---|---|---|
+| Authentication helper #99 | adc7262e5609fc68e143ee5634e3cda79dde1077; [CI 47204996947](https://github.com/samudithaasansa3492/richcomes-automobile-backend/actions/runs/47204996947) | 1225 executed regression + 13 isolated full-context tests passed; both mandatory checks green; helper candidate frozen, independent review and production caller pending |
+| Billing #86 | f485c5dcdb93895402e979115ff458168017ba9e; [CI 47475569204](https://github.com/samudithaasansa3492/richcomes-automobile-backend/actions/runs/47475569204) | 1233 executed regression + 17 isolated full-context tests passed (8 billing incl guard); concurrency milestone accepted; adapter, permissions, settlement and financial audit pending |
+| Combined #100 | de5adc673cfd89b83434c03225cd32f088e0db18; [CI 47494625729](https://github.com/samudithaasansa3492/richcomes-automobile-backend/actions/runs/47494625729) | 1252 executed regression + 21 isolated full-context tests = 1273 passed, 0 failures/errors; both checks green; validation-only DO NOT MERGE |
+| Member02 | published 1b5094fab0b0d8f7a41317cb9c23b89de92f8ba3; finalization branch not found in current GitHub search | Prior approved local synchronization SHA/evidence missing; reported C01 suspension 25/25 and V03 525/525 incl 48 focused are not independently verified |
+| Member03 | 775f203460672e615444edb9c28b69fdd1f0ab0e (last verified) | Requires synchronized lifecycle and schema proposal |
+| Member04 | #93 0a9c18b6d79055bdbb20bef55980dd7012e50b4f | Corrected source and real PG evidence pending |
+| Member06 | #97 1cb7ae0079e2e47d82241f6908b8389055d5142b is Member01 dependency only | Actual history/actor/privacy and reminder integration pending |
+
+Billing ITs (8) were intentionally skipped during non-PG regression and all executed in PG phase. Never add overlapping independent PR totals or the repeated poisoned-environment regression. #100 is compatible code in one build, not proof of end-to-end business integration.
+
+### 8.2 Customer status and vehicle ownership
+
+Member02 explicitly agrees to the legacy reactivation safeguard. Proposed scoped implementation uses exact #99 helper `revokeForCustomerReactivation(Customer lockedCustomer, AccountPrincipal actor)` before SUSPENDED -> ACTIVE; MANDATORY within authorized customer-first/account-second transaction; preserve account state/password/proof; invalidate credential version/challenges, write security and CUSTOMER_ACTIVATED business audit atomically. Authorized repeats no-op. Separate from previously authorized local synchronization; confirm baseline SHA and obtain coordinator authorization before incorporating the new dependency. Require actual login/HTTP status transitions, recovery/onboarding/contact races, PostgreSQL rollback and real lock waits.
+
+V03 is a sensitive operation separate from normal vehicle PUT. Proposed PATCH /api/v1/vehicles/{id}/owner remains disabled. Require exclusively OWNER role, vehicle:update, trusted business principal with employee UUID, no linked customer identity; reject mixed roles and anonymous/customer/technical/cashier. Both customers ACTIVE and vehicle active; distinct target, verified reason. Block PENDING, IN_PROGRESS, COMPLETED jobs and PENDING/APPROVED appointments or unresolved linked guest bookings. CLOSED alone is insufficient: verify financial settlement and no contradictory legacy state. CANCELLED requires completed compensation. Preserve historical job/invoice/customer links. One verified current ownership period, no overlap, UTC boundaries and repeated A->B->A privacy; no fabricated legacy dates. Suppress previous-owner pending reminders without rewriting history; recheck consent and ownership before new delivery. USER audit from accountId, not technician UUID or system fallback. Proposed customer locks ascending IDs then vehicle lock, re-read relationship; other writers must share a compatible protocol. This is not a proven global lock order: validate against job->appointment, job->stock and job->invoice paths and FK/ORM locks. Keep V03 and customer history disabled pending owner agreement, schema and real PG tests.
+
+### 8.3 Financial and lifecycle decisions requiring sign-off
+
+- Initial supported transitions: PENDING -> IN_PROGRESS -> COMPLETED -> CLOSED. No direct status shortcuts, terminal reopen or mutation of frozen billable lines. Cancellation only after approved stock/appointment/finance compensation contract.
+- At COMPLETED: stock verification without additional deduction, actual linked appointment completion, history exactly once, trusted actor audit, all mandatory writes in one transaction. No swallowed mandatory history failures. Job number generation must be collision-safe across walk-ins and different appointments.
+- At CLOSED: exactly one noncancelled valid settled invoice with original job/customer/vehicle identity and exact total = payments. Current #86 helper selects latest noncancelled invoice without proving uniqueness or acquiring the closure lock. Use job->invoice order, re-read after locking, reject ambiguous duplicate invoices. Invoice-only paths must not acquire job after invoice.
+- Zero total: current issue() makes ISSUED but payment >0 forbids settlement. Proposed legitimate authorized zero-total issuance settles atomically without inserting a fake payment; explicit reason/audit. Until joint decision, reject zero total issuance rather than strand invoices. No new refund/reversal scope.
+- Financial API mapping per existing central API matrix: billing:read/create/issue/cancel and payment:create/read; initial OWNER-only for new operations, retain delegated billing:calculate only. No new seed or route activation before sign-off. #86 draft creation race uses mocked JobBillingAdapter; require real adapter with authoritative persisted price/rate snapshots and real service schema. Reference normalization/scope/idempotency and DB uniqueness still require M05 decision.
+
+### 8.4 Schema reconciliation handoff (not executable migration)
+
+| Concern | Source fact / risk | Required evidence before approving an unversioned proposal |
+|---|---|---|
+| Job identifiers and numbering | V8 SERIAL/INTEGER; V13 job item/part and V14 invoice FKs INTEGER. M04 local draft backfills JOB-<id>, but does not solve concurrent allocation. | M03/04/05 agree retain or widen IDs as a single FK-compatible decision; inspect current values, dependent FKs/indexes, collision/overflow and numbering initialization; prove concurrent create uniqueness; no blind ID widening. |
+| Job customer/vehicle/employee | V8 customer_id, vehicle_id INT nullable; Java Long, employee UUID; local draft adds UUID column without employee FK. | Verify actual referenced types, null/orphan counts, verified mapping, and delete semantics; never invent staff assignments. |
+| Appointment linkage | Absent in V8 and M04 draft; M03 proposes nullable unique non-null link. | Confirm referenced type, FK restrict/no destructive cascade, duplicate preflight, walk-ins and create/cancel race. |
+| Job time and details | M04 draft copies created_at to job_date and adds fields; historical date semantics not established. | M03 approve interpretation, unknown/null preservation, timestamp semantics and collision-free legacy backfill. |
+| Catalogue and stock | V8 price required, V13 labour/part qty DOUBLE PRECISION and nullable price fields; existing mapped catalogue gaps. | M03/04/05 agree authoritative source, rounding/scale, legacy values, part ledger validation and immutable snapshot. No default invented price. |
+| Finance | V14 job index nonunique; V30 positive payment amount, nullable reference, no uniqueness constraint. | Verify duplicate active invoices and reference conflicts; decide normalized key, retry behaviour and constraint strategy without deleting legacy rows. |
+| History | V9 job_id UNIQUE; V33 explicitly refuses any populated service_history before technician UUID conversion. | For nonempty pre-V33 state, STOP: verified employee mapping and separately reviewed recovery strategy required; never edit V33 or bypass its guard. Preserve historical rows, actual odometer/cost and provenance. |
+| Audit/ownership/reminders | V11 USER FK requires valid actor; typed SYSTEM/GUEST persistence unresolved; ownership period and reminder schema not approved. | Agree actor/legacy unknown representation, exact period references, privacy-safe query, old reminder suppression and delivery race evidence. |
+
+Preflight must be on verified disposable PostgreSQL first, with schema inventory (columns, types, defaults, indexes, constraints, dependencies and Flyway versions/checksums), aggregate counts for orphans/duplicates/nulls/legacy history, and synthetic populated upgrade fixtures. Do not export personal data into review comments. Compare fresh install and populated upgrade, preserve valid rows and associations, reject invalid legacy cases without partial changes; rehearse rollback/restore. If target is not verified disposable, stop. Hosted preflight and migration require separate authorization. No SQL is applied by this document; the local M04 draft is not a release migration.
+
+### 8.5 Critical path / definition of done
+
+| Gate | Lead / dependencies | Exit evidence |
+|---|---|---|
+| G1 customer/appointment foundation | 02 + 01 | Authorized local integration SHA; preserve 68-method union and six-suite runner; then scoped C01 actual caller/HTTP/concurrency acceptance |
+| G2 workshop and schema design | 03 + 04 + 05 + 06 | Joint corrected source for shared ServiceJobServiceImpl and tests; agreed unversioned schema proposal, strict lifecycle and lock graph; isolated schema fixture acceptance |
+| G3 stock/finance/history business flow | 03/04/05/06 + 01 | Real adapter, ledger restoration/price consistency, job->invoice clearance, atomic appointment/history/audit; no duplicate completion, injected write failures roll back |
+| G4 security and privacy release boundary | 01 + 02/06 | Signed JWT exact route/permission tests; generic update bypass denied; V03 and customer history remain gated unless separately accepted; no live providers |
+| G5 final combined acceptance | all | Pin all heads, reconcile overlaps, preserve all required suites (six Member02 plus billing and accepted stock/history); actual executed counts, no skipped required cases; fresh/populated disposable DB acceptance and frontend synthetic smoke |
+| G6 controlled release | coordinator | Independent review, explicit merge order/authorization; separately approved hosted backup/schema preflight, migration and deployment; no shared tests |
+
+Current blocker: no accessible Member02 finalization head or local candidate evidence, no corrected #93 head, no confirmed integrated M03/M06 source. G2 design can proceed in parallel with G1, but no speculative feature branches or release-ready claim. Review responses should identify precise gate, exact SHA, changed paths, raw test evidence, remaining limitations and required owner decision. Preserve protected main and reviewed branch pins until separate integration authorization.
