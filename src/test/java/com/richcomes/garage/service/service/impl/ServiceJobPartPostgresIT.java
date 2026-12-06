@@ -33,6 +33,7 @@ import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@org.springframework.test.context.ContextConfiguration(initializers = ServiceJobPartPostgresIT.DisposableGuard.class)
 @SpringBootTest
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Execution(ExecutionMode.SAME_THREAD)
@@ -67,18 +68,59 @@ class ServiceJobPartPostgresIT {
     // ISOLATED DATABASE SAFETY
     // =====================================================
 
+    public static final class DisposableGuard implements
+            org.springframework.context.ApplicationContextInitializer<org.springframework.context.ConfigurableApplicationContext> {
+        @Override
+        public void initialize(org.springframework.context.ConfigurableApplicationContext context) {
+            var env = context.getEnvironment();
+            try (var connection = connectVerified(env)) {
+                // Verify the runner-created identity before Spring initializes its data source.
+            } catch (SQLException ex) {
+                throw new IllegalStateException("Disposable database verification failed", ex);
+            }
+        }
+    }
+
+    private static void verifyIdentity(Connection connection) throws SQLException {
+        String marker = System.getenv("RICHCOMES_INVENTORY_DB_MARKER");
+        assertNotNull(marker, "Use the dedicated disposable inventory runner");
+        assertTrue(marker.matches("[a-f0-9]{32}"));
+        assertTrue(connection.getMetaData().getURL().matches(
+                "^jdbc:postgresql://127[.]0[.]0[.]1:[0-9]{1,5}/richcomes_context[?]sslmode=disable$"));
+        try (var statement = connection.createStatement();
+             var rs = statement.executeQuery("""
+                     SELECT current_database(), current_user,
+                            shobj_description(oid, 'pg_database')
+                     FROM pg_database WHERE datname = current_database()
+                     """)) {
+            assertTrue(rs.next());
+            assertEquals("richcomes_context", rs.getString(1));
+            assertEquals("postgres", rs.getString(2));
+            assertEquals("inventory-it-" + marker, rs.getString(3));
+        }
+    }
+
+    private static Connection connectVerified(Environment env) throws SQLException {
+        String url = env.getRequiredProperty("spring.datasource.url");
+        assertTrue("YES".equals(System.getenv("RICHCOMES_LOCAL_PG_TESTS")));
+        assertTrue(url.matches("^jdbc:postgresql://127[.]0[.]0[.]1:[0-9]{1,5}/richcomes_context[?]sslmode=disable$"));
+        assertEquals("postgres", env.getRequiredProperty("spring.datasource.username"));
+        String password = env.getRequiredProperty("spring.datasource.password");
+        assertTrue(password.matches("synthetic-[0-9]+-[0-9]+-[0-9]+"));
+        assertNotNull(System.getenv("RICHCOMES_INVENTORY_DB_MARKER"));
+        Connection connection = DriverManager.getConnection(url, "postgres", password);
+        try {
+            verifyIdentity(connection);
+            return connection;
+        } catch (SQLException | RuntimeException | Error ex) {
+            connection.close();
+            throw ex;
+        }
+    }
+
     private void assertIsolatedDatabase() throws SQLException {
-
         try (var connection = dataSource.getConnection()) {
-
-            String url = connection.getMetaData().getURL();
-
-            assertTrue(
-                    url.matches(
-                            "^jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/richcomes_context(?:\\?.*)?$"
-                    ),
-                    "Refusing inventory test outside disposable local PostgreSQL"
-            );
+            verifyIdentity(connection);
         }
     }
 
@@ -824,13 +866,7 @@ class ServiceJobPartPostgresIT {
     // TEST 11 - REAL POSTGRESQL PARENT ROW LOCK
     // Dedicated JDBC connections avoid starving the application pool.
     private Connection openLockTestConnection() throws SQLException {
-        String url = environment.getRequiredProperty("spring.datasource.url");
-        assertTrue(url.matches(
-                        "^jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/richcomes_context(?:\\?.*)?$"),
-                "Refusing lock test outside disposable PostgreSQL");
-        return DriverManager.getConnection(url,
-                environment.getRequiredProperty("spring.datasource.username"),
-                environment.getRequiredProperty("spring.datasource.password"));
+        return connectVerified(environment);
     }
 
     @Test
@@ -907,6 +943,191 @@ class ServiceJobPartPostgresIT {
             assertStock("8.000");
             assertEquals(1, partCount());
             assertEquals(1, transactionCount("STOCK_OUT"));
+            assertEquals(0, transactionCount("STOCK_IN"));
+        } finally {
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS));
+        }
+    }
+
+    private void assertConflict(Runnable action) {
+        assertEquals(409, assertThrows(ResponseStatusException.class, action::run)
+                .getStatusCode().value());
+    }
+
+    private void assertRejectedRestoration(Long partId, int outs, int ins) {
+        assertConflict(() -> jobPartService.removeJobPart(partId));
+        assertStock("8.000");
+        assertEquals(1, partCount());
+        assertEquals(outs, transactionCount("STOCK_OUT"));
+        assertEquals(ins, transactionCount("STOCK_IN"));
+    }
+
+    @Test
+    void missingOriginalStockOutRejectsRestoration() {
+        var part = jobPartService.addJobPart(request(firstJobId, 2));
+        assertEquals(1, sql.update("""
+                DELETE FROM garage.stock_transactions
+                WHERE stock_item_id = ? AND reference_type = 'JOB_PART'
+                  AND reference_id = ? AND transaction_type = 'STOCK_OUT'
+                """, stockItemId, part.getId()));
+        assertRejectedRestoration(part.getId(), 0, 0);
+    }
+
+    @Test
+    void inconsistentOriginalQuantityRejectsRestorationAndFinalization() {
+        var part = jobPartService.addJobPart(request(firstJobId, 2));
+        assertEquals(1, sql.update("""
+                UPDATE garage.stock_transactions SET quantity = 1
+                WHERE stock_item_id = ? AND reference_type = 'JOB_PART'
+                  AND reference_id = ? AND transaction_type = 'STOCK_OUT'
+                """, stockItemId, part.getId()));
+        assertRejectedRestoration(part.getId(), 1, 0);
+        assertConflict(() -> jobPartService.validateStockFinalization(firstJobId));
+    }
+
+    @Test
+    void priorRestorationLedgerRejectsRepeatedRestoration() {
+        var part = jobPartService.addJobPart(request(firstJobId, 2));
+        assertEquals(1, sql.update("""
+                INSERT INTO garage.stock_transactions
+                (stock_item_id, store_location_id, transaction_type, quantity,
+                 quantity_before, quantity_after, reference_type, reference_id)
+                VALUES (?, ?, 'STOCK_IN', 2, 8, 10, 'JOB_PART', ?)
+                """, stockItemId, storeId, part.getId()));
+        assertRejectedRestoration(part.getId(), 1, 1);
+        assertConflict(() -> jobPartService.validateStockFinalization(firstJobId));
+    }
+
+    @Test
+    void repeatedRemovalCannotRestoreTwice() {
+        var part = jobPartService.addJobPart(request(firstJobId, 2));
+        jobPartService.removeJobPart(part.getId());
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> jobPartService.removeJobPart(part.getId())).getStatusCode().value());
+        assertStock("10.000");
+        assertEquals(0, partCount());
+        assertEquals(1, transactionCount("STOCK_OUT"));
+        assertEquals(1, transactionCount("STOCK_IN"));
+    }
+
+    private void assertMismatchUnchanged(String global, String store) {
+        assertEquals(0, new BigDecimal(global).compareTo(sql.queryForObject("""
+                SELECT current_quantity FROM garage.stock_items WHERE id = ?
+                """, BigDecimal.class, stockItemId)));
+        assertEquals(0, new BigDecimal(store).compareTo(sql.queryForObject("""
+                SELECT quantity FROM garage.store_stock_balances
+                WHERE stock_item_id = ? AND store_location_id = ?
+                """, BigDecimal.class, stockItemId, storeId)));
+    }
+
+    @Test
+    void inconsistentStoreBalanceRejectsAddition() {
+        assertEquals(1, sql.update("""
+                UPDATE garage.store_stock_balances SET quantity = 9
+                WHERE stock_item_id = ? AND store_location_id = ?
+                """, stockItemId, storeId));
+        assertConflict(() -> jobPartService.addJobPart(request(firstJobId, 2)));
+        assertMismatchUnchanged("10", "9");
+        assertEquals(0, partCount());
+        assertEquals(0, transactionCount("STOCK_OUT"));
+    }
+
+    @Test
+    void inconsistentStoreBalanceRejectsRestoration() {
+        var part = jobPartService.addJobPart(request(firstJobId, 2));
+        assertEquals(1, sql.update("""
+                UPDATE garage.store_stock_balances SET quantity = 7
+                WHERE stock_item_id = ? AND store_location_id = ?
+                """, stockItemId, storeId));
+        assertConflict(() -> jobPartService.removeJobPart(part.getId()));
+        assertMismatchUnchanged("8", "7");
+        assertEquals(1, partCount());
+        assertEquals(1, transactionCount("STOCK_OUT"));
+        assertEquals(0, transactionCount("STOCK_IN"));
+    }
+
+    // Synthetic completion writer tests the parent-lock contract, not Member03's
+    // complete Job Card lifecycle, history or audit transaction.
+    @Test
+    void partAdditionRejectsAfterSyntheticCompletionWinsParentLock() throws Exception {
+        assertIsolatedDatabase();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+
+        try {
+            Future<ServiceJobPartDTO> worker;
+            try (var blocker = openLockTestConnection();
+                 var observer = openLockTestConnection()) {
+                blocker.setAutoCommit(false);
+                observer.setAutoCommit(true);
+                int blockerPid;
+                try (var statement = blocker.createStatement();
+                     var rs = statement.executeQuery("SELECT pg_backend_pid()")) {
+                    assertTrue(rs.next());
+                    blockerPid = rs.getInt(1);
+                }
+
+                try {
+                    try (var statement = blocker.prepareStatement("""
+                            SELECT id FROM garage.service_jobs
+                            WHERE id = ? FOR UPDATE
+                            """)) {
+                        statement.setQueryTimeout(5);
+                        statement.setLong(1, firstJobId);
+                        try (var rs = statement.executeQuery()) {
+                            assertTrue(rs.next());
+                        }
+                    }
+
+                    worker = executor.submit(() ->
+                            new TransactionTemplate(transactionManager).execute(status -> {
+                                sql.execute("SET LOCAL lock_timeout = '25s'");
+                                return jobPartService.addJobPart(request(firstJobId, 2));
+                            }));
+
+                    boolean blocked = false;
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+                    try (var statement = observer.prepareStatement("""
+                            SELECT EXISTS (
+                                SELECT 1 FROM pg_stat_activity a
+                                WHERE a.datname = current_database()
+                                  AND a.wait_event_type = 'Lock'
+                                  AND ? = ANY(pg_blocking_pids(a.pid))
+                            )
+                            """)) {
+                        statement.setQueryTimeout(3);
+                        statement.setInt(1, blockerPid);
+                        while (System.nanoTime() < deadline) {
+                            try (var rs = statement.executeQuery()) {
+                                assertTrue(rs.next());
+                                blocked = rs.getBoolean(1);
+                            }
+                            if (blocked || worker.isDone()) break;
+                            Thread.sleep(100);
+                        }
+                    }
+                    if (worker.isDone()) {
+                        // Surface the actual worker error rather than hiding it.
+                        worker.get();
+                        fail("Worker finished before the parent row lock was released");
+                    }
+                    assertTrue(blocked, "Expected worker blocked by parent job lock");
+                } finally {
+                    try (var update = blocker.prepareStatement("UPDATE garage.service_jobs SET status = 'COMPLETED' WHERE id = ?")) {
+                        update.setLong(1, firstJobId);
+                        assertEquals(1, update.executeUpdate());
+                    }
+                    blocker.commit();
+                }
+            }
+
+            var failure = assertThrows(ExecutionException.class,
+                    () -> worker.get(30, TimeUnit.SECONDS));
+            var error = assertInstanceOf(ResponseStatusException.class, failure.getCause());
+            assertEquals(409, error.getStatusCode().value());
+            assertStock("10.000");
+            assertEquals(0, partCount());
+            assertEquals(0, transactionCount("STOCK_OUT"));
             assertEquals(0, transactionCount("STOCK_IN"));
         } finally {
             executor.shutdownNow();

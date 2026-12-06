@@ -233,6 +233,7 @@ public class GRNService {
             if (before == null || before.compareTo(ZERO) < 0 || !fitsQuantityColumn(before)) {
                 throw conflict("Invalid current stock quantity");
             }
+            validateStoreConsistency(stockItem);
             BigDecimal after = before.add(received);
             if (!fitsQuantityColumn(after)) {
                 throw badRequest("Stock quantity exceeds supported range");
@@ -319,6 +320,27 @@ public class GRNService {
         GRN saved = grnRepository.saveAndFlush(grn);
         // DRAFT never changed any stock, so there is nothing to roll back.
         return mapToResponse(saved);
+    }
+
+    // Caller must hold the stock item write lock. Every stock writer must
+    // acquire that lock before reading or mutating store balances.
+    private void validateStoreConsistency(StockItem item) {
+        BigDecimal total = ZERO;
+        Set<Long> stores = new HashSet<>();
+        for (StoreStockBalance row : storeStockBalanceRepository.findByStockItemId(item.getId())) {
+            BigDecimal quantity = row.getQuantity();
+            Long storeId = row.getStoreLocation() == null ? null : row.getStoreLocation().getId();
+            if (storeId == null || !stores.add(storeId)
+                    || row.getStockItem() == null || !item.getId().equals(row.getStockItem().getId())
+                    || !fitsQuantityColumn(quantity) || quantity.signum() < 0
+                    || ("PCS".equals(item.getUnit()) && quantity.stripTrailingZeros().scale() > 0)) {
+                throw conflict("Invalid store stock balance; manual reconciliation required");
+            }
+            total = total.add(quantity);
+        }
+        if (total.compareTo(item.getCurrentQuantity()) != 0) {
+            throw conflict("Global and store stock balances disagree; manual reconciliation required");
+        }
     }
 
     private void validateQuantityForUnit(StockItem item, BigDecimal quantity) {

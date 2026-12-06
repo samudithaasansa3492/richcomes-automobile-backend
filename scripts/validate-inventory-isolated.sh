@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 # Full Spring Boot tests against ephemeral local PostgreSQL.
 # Never connects to shared Supabase.
@@ -11,6 +10,8 @@ cd "$(dirname "$0")/.."
 # --------------------------------------------------
 # 1. Safety and environment validation
 # --------------------------------------------------
+
+test -f local-job-schema-draft.sql || { echo "STOP: local schema draft missing"; exit 2; }
 
 test ! -e .env || {
     echo "STOP: checkout contains .env"
@@ -198,6 +199,12 @@ echo "PASS: disposable PostgreSQL and Supabase NOLOGIN role fixtures"
 # --------------------------------------------------
 
 URL="jdbc:postgresql://127.0.0.1:${port}/richcomes_context?sslmode=disable"
+MARKER="$(openssl rand -hex 16)"
+[[ "$MARKER" =~ ^[a-f0-9]{32}$ ]]
+docker exec -i -e "PGPASSWORD=$DB_PASSWORD" "$NAME" \
+    psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d richcomes_context \
+    -c "COMMENT ON DATABASE richcomes_context IS 'inventory-it-$MARKER'" >/dev/null
+
 
 # On Linux CI, run Flyway to the source-derived version on the disposable
 # localhost PostgreSQL BEFORE ApplicationRunner. The production compatibility
@@ -304,6 +311,7 @@ if env -i \
     JWT_PUBLIC_KEY_LOCATION="$KEY_PUBLIC_LOCATION" \
     JWT_PRIVATE_KEY_LOCATION="$KEY_PRIVATE_LOCATION" \
     RICHCOMES_LOCAL_PG_TESTS=YES \
+    RICHCOMES_INVENTORY_DB_MARKER="$MARKER" \
     ./mvnw -B \
     -Djava.io.tmpdir="$TEST_TMP_NATIVE" \
     -Dtest=ServiceJobPartPostgresIT \
@@ -317,7 +325,11 @@ if env -i \
     test > "$ROOT/maven.log" 2>&1
 
 then
-
+    mkdir -p target/inventory-pg-evidence
+    cp "$ROOT/maven.log" target/inventory-pg-evidence/maven.log
+    grep -Eq 'Tests run: 18, Failures: 0, Errors: 0, Skipped: 0' "$ROOT/maven.log" || {
+        echo "FAIL: expected 18 executed PostgreSQL tests"; exit 1;
+    }
     grep -E 'Tests run:|BUILD SUCCESS' \
         "$ROOT/maven.log" | tail -n 12
 
@@ -331,6 +343,8 @@ else
         'Caused by:|Tests run:|expected:|but was:|ERROR:' \
         "$ROOT/maven.log" || true
 
+    mkdir -p target/inventory-pg-evidence
+    cp "$ROOT/maven.log" target/inventory-pg-evidence/maven.log
     diagnose_schema
 
     tail -n 65 "$ROOT/maven.log"
