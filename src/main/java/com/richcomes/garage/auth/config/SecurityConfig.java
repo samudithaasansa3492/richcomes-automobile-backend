@@ -139,7 +139,15 @@ public class SecurityConfig {
                                 "/api/v1/vehicles/{id}/deactivate")
                         .hasAuthority("vehicle:update")
 
-                        .requestMatchers(HttpMethod.GET, "/api/v1/appointments", "/api/v1/appointments/**")
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/appointments",
+                                "/api/v1/appointments/today",
+                                "/api/v1/appointments/schedule",
+                                "/api/v1/appointments/{id:[0-9]+}",
+                                "/api/v1/appointments/status/{status}",
+                                "/api/v1/appointments/date/{requestedDate}",
+                                "/api/v1/appointments/mobile/{mobile}",
+                                "/api/v1/appointments/vehicle/{vehicleNumber}")
                         .hasAuthority("appointment:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/appointments")
                         .hasAuthority("appointment:create")

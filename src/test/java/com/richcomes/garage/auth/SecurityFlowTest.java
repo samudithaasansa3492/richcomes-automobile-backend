@@ -52,6 +52,7 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
 import java.security.KeyPair;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -778,6 +779,268 @@ class SecurityFlowTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(105));
         verify(appointmentService).getAllAppointments();
+    }
+
+    @Test
+    void ownerWithAppointmentReadCanAccessAllEightGetRoutes() throws Exception {
+        assignOwnerPermission("appointment:read", "Read appointments");
+
+        LocalDate date = LocalDate.of(2026, 12, 6);
+        var appointment = new AppointmentResponse();
+        appointment.setId(105L);
+
+        when(appointmentService.getAllAppointments()).thenReturn(List.of(appointment));
+        when(appointmentService.getAppointmentById(105L)).thenReturn(appointment);
+        when(appointmentService.getTodayApprovedAppointments()).thenReturn(List.of());
+        when(appointmentService.getApprovedAppointmentsByConfirmedDate(date)).thenReturn(List.of());
+        when(appointmentService.getAppointmentsByStatus(AppointmentStatus.PENDING)).thenReturn(List.of());
+        when(appointmentService.getAppointmentsByDate(date)).thenReturn(List.of());
+        when(appointmentService.getAppointmentsByMobile("0771234567")).thenReturn(List.of());
+        when(appointmentService.getAppointmentsByVehicleNumber("CAA1234")).thenReturn(List.of());
+
+        for (String path : List.of(
+                "/api/v1/appointments",
+                "/api/v1/appointments/today",
+                "/api/v1/appointments/schedule?date=2026-12-06",
+                "/api/v1/appointments/105",
+                "/api/v1/appointments/status/PENDING",
+                "/api/v1/appointments/date/2026-12-06",
+                "/api/v1/appointments/mobile/0771234567",
+                "/api/v1/appointments/vehicle/CAA1234")) {
+
+            mvc.perform(get(path).header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk());
+        }
+
+        verify(appointmentService).getApprovedAppointmentsByConfirmedDate(date);
+        verify(appointmentService).getAppointmentById(105L);
+    }
+
+    @Test
+    void cashierAppointmentReadRequiresDirectGrant() throws Exception {
+
+        var permission = new Permission(
+                "appointment:read",
+                "Read appointments"
+        );
+
+        String bearer = "Bearer " + token;
+
+        List<String> routes = List.of(
+                "/api/v1/appointments",
+                "/api/v1/appointments/today",
+                "/api/v1/appointments/schedule?date=2026-12-06",
+                "/api/v1/appointments/105",
+                "/api/v1/appointments/status/PENDING",
+                "/api/v1/appointments/date/2026-12-06",
+                "/api/v1/appointments/mobile/0771234567",
+                "/api/v1/appointments/vehicle/CAA1234"
+        );
+
+        // 1. Shared CASHIER role permission is insufficient.
+        role.grantPermission(permission);
+
+        for (String path : routes) {
+            mvc.perform(get(path)
+                            .header("Authorization", bearer))
+                    .andExpect(status().isForbidden());
+        }
+
+        verifyNoInteractions(appointmentService);
+
+        // 2. Direct permission grants access.
+        account.grantDirectPermission(permission);
+
+        var appointment = new AppointmentResponse();
+        appointment.setId(105L);
+
+        when(appointmentService.getAllAppointments())
+                .thenReturn(List.of(appointment));
+
+        when(appointmentService.getAppointmentById(105L))
+                .thenReturn(appointment);
+
+        for (String path : routes) {
+            mvc.perform(get(path)
+                            .header("Authorization", bearer))
+                    .andExpect(status().isOk());
+        }
+
+        verify(appointmentService).getAllAppointments();
+        verify(appointmentService).getAppointmentById(105L);
+
+        // 3. Revocation takes effect with the same JWT.
+        account.revokeDirectPermission(permission);
+
+        clearInvocations(appointmentService);
+
+        for (String path : routes) {
+            mvc.perform(get(path)
+                            .header("Authorization", bearer))
+                    .andExpect(status().isForbidden());
+        }
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void customerCannotAccessAnyStaffAppointmentGetRoute() throws Exception {
+
+        // Create an authenticated CUSTOMER identity.
+        String bearer = vehicleListBearer(
+                vehicleListCustomer(71L, 9L)
+        );
+
+        List<String> routes = List.of(
+                "/api/v1/appointments",
+                "/api/v1/appointments/today",
+                "/api/v1/appointments/schedule?date=2026-12-06",
+                "/api/v1/appointments/105",
+                "/api/v1/appointments/status/PENDING",
+                "/api/v1/appointments/date/2026-12-06",
+                "/api/v1/appointments/mobile/0771234567",
+                "/api/v1/appointments/vehicle/CAA1234"
+        );
+
+        for (String path : routes) {
+            mvc.perform(get(path)
+                            .header("Authorization", bearer))
+                    .andExpect(status().isForbidden());
+        }
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void technicalAdminCannotAccessStaffAppointmentGetRoutes() throws Exception {
+
+        // Create a technical ADMIN with an accidental permission.
+        var admin = new Role("ADMIN", "Technical support");
+
+        admin.grantPermission(
+                new Permission("appointment:read", "Accidental appointment grant")
+        );
+
+        var technicalUser = UserAccount.technical(
+                "synthetic.appointment.admin",
+                "synthetic-hash",
+                admin
+        );
+
+        String bearer = registerSyntheticBearer(technicalUser, 73L);
+
+        List<String> routes = List.of(
+                "/api/v1/appointments",
+                "/api/v1/appointments/today",
+                "/api/v1/appointments/schedule?date=2026-12-06",
+                "/api/v1/appointments/105",
+                "/api/v1/appointments/status/PENDING",
+                "/api/v1/appointments/date/2026-12-06",
+                "/api/v1/appointments/mobile/0771234567",
+                "/api/v1/appointments/vehicle/CAA1234"
+        );
+
+        for (String path : routes) {
+            mvc.perform(get(path)
+                            .header("Authorization", bearer))
+                    .andExpect(status().isForbidden());
+        }
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void anonymousCannotAccessStaffAppointmentGetRoutes() throws Exception {
+
+        List<String> routes = List.of(
+                "/api/v1/appointments",
+                "/api/v1/appointments/today",
+                "/api/v1/appointments/schedule?date=2026-12-06",
+                "/api/v1/appointments/105",
+                "/api/v1/appointments/status/PENDING",
+                "/api/v1/appointments/date/2026-12-06",
+                "/api/v1/appointments/mobile/0771234567",
+                "/api/v1/appointments/vehicle/CAA1234"
+        );
+
+        for (String path : routes) {
+            mvc.perform(get(path))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void appointmentScheduleRequiresValidDate() throws Exception {
+
+        assignOwnerPermission(
+                "appointment:read",
+                "Read appointments"
+        );
+
+        String bearer = "Bearer " + token;
+
+        String endpoint = "/api/v1/appointments/schedule";
+
+        // 1. Missing date -> 400
+        mvc.perform(get(endpoint)
+                        .header("Authorization", bearer))
+                .andExpect(status().isBadRequest());
+
+        // 2. Invalid date -> 400
+        mvc.perform(get(endpoint)
+                        .param("date", "invalid-date")
+                        .header("Authorization", bearer))
+                .andExpect(status().isBadRequest());
+
+        // 3. Valid date -> 200
+        LocalDate date = LocalDate.of(2026, 12, 6);
+
+        when(appointmentService
+                .getApprovedAppointmentsByConfirmedDate(date))
+                .thenReturn(List.of());
+
+        mvc.perform(get(endpoint)
+                        .param("date", "2026-12-06")
+                        .header("Authorization", bearer))
+                .andExpect(status().isOk());
+
+        verify(appointmentService)
+                .getApprovedAppointmentsByConfirmedDate(date);
+
+        verifyNoMoreInteractions(appointmentService);
+    }
+
+    @Test
+    void appointmentGetRequiresCorrectAuthorization() throws Exception {
+        assignOwnerPermission("appointment:manage", "Manage appointments");
+
+        mvc.perform(get("/api/v1/appointments")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(get("/api/v1/appointments"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void appointmentReadPermissionDoesNotAllowUnknownGetRoutes() throws Exception {
+        assignOwnerPermission("appointment:read", "Read appointments");
+
+        for (String path : List.of(
+                "/api/v1/appointments/unknown",
+                "/api/v1/appointments/future",
+                "/api/v1/appointments/105/internal")) {
+
+            mvc.perform(get(path)
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+
+        verifyNoInteractions(appointmentService);
     }
 
     @Test
