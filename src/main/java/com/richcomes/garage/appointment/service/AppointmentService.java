@@ -3,11 +3,13 @@ package com.richcomes.garage.appointment.service;
 
 import com.richcomes.garage.appointment.dto.AppointmentCreateRequest;
 import com.richcomes.garage.appointment.dto.CustomerAppointmentCreateRequest;
+import com.richcomes.garage.appointment.dto.CustomerAppointmentResponse;
 import com.richcomes.garage.appointment.dto.GuestAppointmentCreateRequest;
 import com.richcomes.garage.appointment.dto.AppointmentResponse;
 import com.richcomes.garage.appointment.entity.Appointment;
 import com.richcomes.garage.appointment.enums.AppointmentStatus;
 import com.richcomes.garage.appointment.repository.AppointmentRepository;
+import com.richcomes.garage.audit.service.AuditLogService;
 import com.richcomes.garage.auth.security.AccountPrincipal;
 import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.customer.enums.CustomerStatus;
@@ -21,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -42,18 +45,27 @@ public class AppointmentService {
                     "^(?:[A-Z]{2,3}|[0-9]{2,3})-[0-9]{4}$"
             );
 
+    private static final ZoneId BUSINESS_ZONE =
+            ZoneId.of("Asia/Colombo");
+
     private final AppointmentRepository appointmentRepository;
     private final CustomerService customerService;
     private final VehicleService vehicleService;
+    private final AuditLogService auditLogService;
+    private final Clock clock;
 
     public AppointmentService(
             AppointmentRepository appointmentRepository,
             CustomerService customerService,
-            VehicleService vehicleService) {
+            VehicleService vehicleService,
+            AuditLogService auditLogService,
+            Clock clock) {
 
         this.appointmentRepository = appointmentRepository;
         this.customerService = customerService;
         this.vehicleService = vehicleService;
+        this.auditLogService = auditLogService;
+        this.clock = clock;
     }
 
     public AppointmentResponse createAppointment(
@@ -116,7 +128,8 @@ public class AppointmentService {
             );
         }
 
-        if (request.getRequestedDate().isBefore(LocalDate.now())) {
+        if (request.getRequestedDate().isBefore(
+                LocalDate.now(clock.withZone(BUSINESS_ZONE)))) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Requested date cannot be in the past"
@@ -221,7 +234,8 @@ public class AppointmentService {
 
         LocalDate requestedDate = request.getRequestedDate();
 
-        if (requestedDate == null || requestedDate.isBefore(LocalDate.now())) {
+        if (requestedDate == null || requestedDate.isBefore(
+                LocalDate.now(clock.withZone(BUSINESS_ZONE)))) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Requested date must be today or a future date"
@@ -316,7 +330,7 @@ public class AppointmentService {
         LocalDate requestedDate = request.getRequestedDate();
 
         if (requestedDate == null
-                || requestedDate.isBefore(LocalDate.now())) {
+                || requestedDate.isBefore(LocalDate.now(clock.withZone(BUSINESS_ZONE)))) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Requested date must be today or a future date"
@@ -424,6 +438,21 @@ public class AppointmentService {
     }
 
     @Transactional(readOnly = true)
+    public List<CustomerAppointmentResponse> listCustomerAppointments(AccountPrincipal principal) {
+        if (principal == null || principal.customerId() == null || principal.customerId() <= 0
+                || !principal.roles().equals(Set.of("CUSTOMER"))
+                || !principal.permissions().contains("customer:self")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Customer identity required");
+        }
+
+        return appointmentRepository.findByCustomer_Id(principal.customerId()).stream()
+                .map(appointment -> new CustomerAppointmentResponse(
+                        appointment.getId(), appointment.getVehicleNumber(), appointment.getRequestedDate(),
+                        appointment.getConfirmedDate(), appointment.getAppointmentTime(), appointment.getStatus()))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public List<AppointmentResponse> getAllAppointments() {
 
         return appointmentRepository.findAll()
@@ -435,7 +464,7 @@ public class AppointmentService {
     @Transactional(readOnly = true)
     public List<AppointmentResponse> getTodayApprovedAppointments() {
 
-        LocalDate today = LocalDate.now(ZoneId.of("Asia/Colombo"));
+        LocalDate today = LocalDate.now(clock.withZone(BUSINESS_ZONE));
 
         return appointmentRepository
                 .findByConfirmedDateAndStatusOrderByAppointmentTimeAscIdAsc(
@@ -602,7 +631,7 @@ public class AppointmentService {
                 LocalDateTime.of(confirmedDate, appointmentTime);
 
         LocalDateTime now =
-                LocalDateTime.now(ZoneId.of("Asia/Colombo"));
+                LocalDateTime.now(clock.withZone(BUSINESS_ZONE));
 
         if (schedule.isBefore(now)) {
             throw new ResponseStatusException(
@@ -662,24 +691,69 @@ public class AppointmentService {
     public AppointmentResponse markNotCompleted(
             Long id,
             String reason,
-            String staffNotes) {
+            String staffNotes,
+            Long actorAccountId) {
+
+        if (actorAccountId == null || actorAccountId <= 0) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated account is required");
+        }
 
         Appointment appointment = findAppointmentByIdForUpdate(id);
 
         requireStatus(appointment, AppointmentStatus.APPROVED);
+        AppointmentStatus previousStatus = appointment.getStatus();
 
-        if (reason == null || reason.isBlank()) {
+        String normalizedReason = reason == null ? null : reason.trim();
+        if (normalizedReason == null || normalizedReason.isBlank()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Not completed reason is required"
             );
         }
 
-        appointment.setNotCompletedReason(reason.trim());
+        if (normalizedReason.length() > 1000) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Not completed reason cannot exceed 1000 characters"
+            );
+        }
+
+        LocalDate confirmedDate = appointment.getConfirmedDate();
+        LocalTime appointmentTime = appointment.getAppointmentTime();
+        if (confirmedDate == null || appointmentTime == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Appointment must have a confirmed date and time before it can be marked not completed"
+            );
+        }
+
+        LocalDateTime scheduledTime = LocalDateTime.of(confirmedDate, appointmentTime);
+        LocalDateTime now = LocalDateTime.now(clock.withZone(BUSINESS_ZONE));
+
+        if (now.isBefore(scheduledTime)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Appointment cannot be marked not completed before its scheduled time"
+            );
+        }
+
+        appointment.setNotCompletedReason(normalizedReason);
         appointment.setStaffNotes(normalizeOptional(staffNotes));
         appointment.setStatus(AppointmentStatus.NOT_COMPLETED);
 
-        return mapToResponse(appointmentRepository.save(appointment));
+        Appointment saved = appointmentRepository.save(appointment);
+        auditLogService.logEvent(
+                actorAccountId,
+                "MARK_NOT_COMPLETED",
+                "APPOINTMENT",
+                id,
+                "status=" + previousStatus.name(),
+                "status=" + saved.getStatus().name(),
+                "Appointment marked not completed",
+                null
+        );
+
+        return mapToResponse(saved);
     }
 
     private Appointment findAppointmentById(Long id) {
