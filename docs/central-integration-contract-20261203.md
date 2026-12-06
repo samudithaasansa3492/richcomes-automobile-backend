@@ -166,3 +166,57 @@ Preflight must be on verified disposable PostgreSQL first, with schema inventory
 | G6 controlled release | coordinator | Independent review, explicit merge order/authorization; separately approved hosted backup/schema preflight, migration and deployment; no shared tests |
 
 Current blocker: no accessible Member02 finalization head or local candidate evidence, no corrected #93 head, no confirmed integrated M03/M06 source. G2 design can proceed in parallel with G1, but no speculative feature branches or release-ready claim. Review responses should identify precise gate, exact SHA, changed paths, raw test evidence, remaining limitations and required owner decision. Preserve protected main and reviewed branch pins until separate integration authorization.
+
+
+## 9. Release convergence checkpoint — 6 December 2026
+
+This section supersedes older evidence/status tables, not the safety constraints. No release authorization, Flyway allocation, or production activation is implied. Stop adding independent proof branches for primitives already rehearsed; prefer one synchronized candidate when reviewed dependency heads arrive.
+
+### 9.1 Frozen evidence and incoming dependencies
+
+| Candidate | Exact revision / CI | Evidence and scope |
+|---|---|---|
+| #103 C01 | `03e5419bec0bb4e5a4b29793355df15832a1caff`; [47503384975](https://github.com/samudithaasansa3492/richcomes-automobile-backend/actions/runs/47503384975) | 1329 regression + 48 isolated PG = 1377 executed; 68 security methods and 25 customer PG cases passed. Not the newly reported Member02 78-method revision. |
+| #104 IAM/customer/billing | `9823728c32561d75b6e1e850c387c704acdebe51`; [47503752821](https://github.com/samudithaasansa3492/richcomes-automobile-backend/actions/runs/47503752821) | 1370 regression + 56 isolated PG = 1426; eight billing concurrency and eight signed-JWT boundary cases passed; real job adapter and new financial routes remain gated. |
+| #105 actor/history | `f7a30feecf25b2adc7f412a455ec6cd4b2382263`; [47506823982](https://github.com/samudithaasansa3492/richcomes-automobile-backend/actions/runs/47506823982) | Preferred next integration reference, 1385 regression + 58 isolated PG = 1443. Actual history/audit constraint rollback with synthetic SQL job fixture; no real workshop caller or reminder delivery proven. |
+| #94 schema | `03b9a073c9d565089cedd5aa162a36cad4221a28`; [47610917178](https://github.com/samudithaasansa3492/richcomes-automobile-backend/actions/runs/47610917178) | 1206 regression + 9 isolated PG, successful unallocated schema, catalogue, ownership, sequence rehearsals and V33 restore/readiness. These are SQL primitives, not production migrations or integrated application acceptance. |
+
+Both mandatory CI jobs succeeded on each revision. Counts are executed tests per candidate, not cumulative across overlapping runs. Do not sum these numbers. Protected main remains `e3aff35f810e0cb188d3e346fcff6336fd4b83cc`. Member02 review branch remains `14bd7f283282ebf167370ae4e98b3995c45aa45c`; reported 78 SecurityFlowTest methods / 38 isolated PG await a new published SHA and independent evidence. Member03 remains `775f203460672e615444edb9c28b69fdd1f0ab0e`; local service-code commit `5cf3c9a30b6a7cbb12088dd3b0f0b424a9f23f7c` unavailable during GitHub comparison. Member04 #93 remains `0a9c18b6d79055bdbb20bef55980dd7012e50b4f`; Member05 #86 remains `f485c5dcdb93895402e979115ff458168017ba9e`. No new teammate acceptance inferred.
+
+### 9.2 Proposed release scope freeze (coordinator and module owners to confirm)
+
+Minimum operational release target: authenticated staff/customer flows already approved, authorized catalogue operations with reconciled legacy schema, Appointment -> Job Card -> labour/stock -> COMPLETED history/audit -> invoice/payment -> CLOSED. Financial and privacy constraints cannot be deferred simply to obtain a release date.
+
+Recommend keeping ownership transfer (Member02 V11/V03), customer-facing history, guest/public booking, provider callbacks/delivery, deposits/refunds/reversals, branch capacity and new rescheduling gated. Service codes and FIXED/HOURLY/FREE expansion remain separate optional catalogue design unless explicitly included in release scope; baseline catalogue inserts and authoritative labour/part snapshots are mandatory. If flexible pricing is included, genuine zero-total issuance needs joint financial policy: no fabricated payment, auditable reason, exact reconciliation, no weakening positive payment constraint. Otherwise disable zero-total issuance explicitly. No unapproved feature removal or endpoint change is performed by this document.
+
+The prior proposed A-B-A current-period-only history query is conservative and requires owner agreement. Do not auto-create a known ownership period from legacy vehicle.created_at, or classify legacy service price as FIXED/HOURLY without reviewed evidence. Catalogue rehearsal proves old price NOT NULL still prevents inserts that omit it; final compatibility strategy is a release blocker. No V34/V35 or other version allocation in this checkpoint.
+
+### 9.3 Single integration queue and required evidence
+
+| Order | Exit criterion | Dependency / owner | Current disposition |
+|---|---|---|---|
+| 1 | Publish isolated C01 delta, preserve original 68 method bodies and reconcile newer 78-method suite; rerun selected PG classes including actual contact-first overlap | 02 + 01 | Waiting on exact head; no force push |
+| 2 | Pin joint schema proposal resolving all required mapped columns, legacy catalogue price, job number sequence, appointment unique FK and existing identifier types. Validate fresh and populated disposable V33 upgrade, no false defaults | 03 + 04 + 05 + 06 + 02 | Primitives passed; joint production design pending |
+| 3 | Strict job transitions, authenticated actor, locked labour edits, verified original stock-out/restoration and authoritative price snapshots; jointly reconcile shared ServiceJobServiceImpl and tests | 03 + 04 | Corrected heads pending |
+| 4 | Internal linked-appointment completion, prevent cancel/complete/not-completed bypass, use same transaction; actual history adapter on genuine COMPLETED, preserve provenance and rollback | 02 + 03 + 06 | #105 bridge passed, caller pending |
+| 5 | Exactly one valid settled invoice on job lock, real billing adapter, authorized financial routes and auditable payment; zero-total decision | 05 + 03 + 01 | Financial clearance/real adapter pending |
+| 6 | Combined signed JWT + real PG end-to-end flow, fresh and populated migration/restore checks and frontend synthetic smoke; independent review | All | Blocked on 1-5 |
+| 7 | Separate controlled merge, hosted backup/preflight, migration and deployment authorizations | Coordinator | Not authorized |
+
+Use the exact #105 reference for integration development; preserve original branches. Do not merge validation-only PRs directly. Incorporate the reviewed schema rehearsal runner separately, preserving the union of all guarded application suites rather than replacing the eight-suite runner with #94's original three-suite runner. No shared-database tests. The final candidate must contain only reviewed source deltas and authorized schema changes, not every historical validation branch.
+
+### 9.4 Required contention and failure matrix
+
+| Real PostgreSQL case | Required invariant |
+|---|---|
+| Same appointment linked concurrently; staff/customer cancellation or manual completion races | Exactly one linked job; losing operation rejects; no inconsistent appointment status; actual pg_blocking_pids evidence |
+| Labour add/remove and stock issue/restore versus completion | Parent job lock serializes changes; terminal lines immutable; no double deduction/restoration; valid snapshots retained |
+| Two stock issues from different jobs; removal with missing/duplicate original movement | Ordered item/balance locks; no oversell or unjustified restoration; atomic ledger/balance rollback |
+| Completion followed by mandatory appointment/history/business audit failure | Entire job transition rolls back; no duplicate history or appointment audit on retry |
+| Invoice draft/issue/pay/close overlap | Job then invoice lock where both needed; no reverse invoice-to-job lock; one valid invoice; exact paid amount; no premature closure |
+| Ownership transfer versus appointment/job/billing creation or customer suspension (only if V11 enabled) | Shared compatible lock protocol and expected-owner revalidation; no stale eligibility or misattributed historical snapshot; prove both orderings |
+| Previous-owner reminder and history access (only if feature enabled) | Period ID and current eligibility revalidated, no silent redirect or external delivery; fail closed on ambiguous legacy provenance |
+
+Existing customer-first/vehicle lock proposal is NOT a global lock-order proof. Review each participating writer, actual FK/ORM locks, deadlock/timeouts and transaction isolation before introducing any reverse dependency. Where a feature remains disabled, prove default deny and no alternate bypass rather than expanding the release scope.
+
+Next concrete input required: new scoped Member02 SHA and corrected Member03/04/05/06 dependencies plus central schema decision. No repeated synthetic proof work required unless it resolves an identified release blocker. Status: production release blocked, no permission/migration/deployment changes.
