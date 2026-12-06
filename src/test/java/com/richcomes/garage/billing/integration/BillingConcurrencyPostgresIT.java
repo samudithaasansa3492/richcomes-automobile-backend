@@ -41,6 +41,8 @@ import java.sql.SQLException;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
+
 @SpringBootTest
 @ActiveProfiles("isolated-pg")
 @AutoConfigureMockMvc
@@ -316,5 +318,29 @@ class BillingConcurrencyPostgresIT {
                     "Refusing Billing integration test outside disposable local PostgreSQL"
             );
         }
+    }
+
+    @Test
+    void blocksZeroTotalInvoiceIssuanceInPostgres() {
+        long id = createInvoice("DRAFT");
+        sql.update("""
+            UPDATE garage.sales_invoices
+            SET subtotal = 0, total_amount = 0
+            WHERE id = ?
+            """, id);
+
+        var failure = assertThrows(ResponseStatusException.class,
+                () -> invoices.issueInvoice(id));
+
+        assertEquals(409, failure.getStatusCode().value());
+        assertEquals("DRAFT", sql.queryForObject(
+                "SELECT status FROM garage.sales_invoices WHERE id = ?",
+                String.class, id));
+        assertNull(sql.queryForObject(
+                "SELECT invoice_no FROM garage.sales_invoices WHERE id = ?",
+                String.class, id));
+        assertEquals(0L, sql.queryForObject(
+                "SELECT count(*) FROM garage.payments WHERE invoice_id = ?",
+                Long.class, id));
     }
 }

@@ -392,6 +392,28 @@ class InvoiceServiceTest {
     }
 
     @Test
+    void blocksZeroTotalDraftIssuanceUntilSettlementPolicyIsApproved() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems = mock(InvoiceItemRepository.class);
+        InvoiceService service = new InvoiceService(
+                adapter, new InvoiceCalculationService(), invoices, invoiceItems);
+        Invoice invoice = new Invoice(
+                10, 2L, 3L, LocalDateTime.now(), BigDecimal.ZERO);
+        when(invoices.findByIdForUpdate(1L)).thenReturn(Optional.of(invoice));
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.issueInvoice(1L));
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        assertEquals(InvoiceStatus.DRAFT, invoice.getStatus());
+        assertEquals(null, invoice.getInvoiceNo());
+        verify(invoices, never()).save(any(Invoice.class));
+        verifyNoInteractions(invoiceItems);
+    }
+
+    @Test
     void rejectsIssuingAlreadyIssuedInvoice() {
         JobBillingAdapter adapter = mock(JobBillingAdapter.class);
         InvoiceRepository invoices = mock(InvoiceRepository.class);
