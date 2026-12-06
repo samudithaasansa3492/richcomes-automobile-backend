@@ -56,4 +56,15 @@ public interface AppointmentRepository
             @Param("id") Long id
     );
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+    SELECT a FROM Appointment a
+    WHERE a.id = :appointmentId
+    AND a.customer.id = :customerId
+    """)
+    Optional<Appointment> findByIdAndCustomerIdForUpdate(
+            @Param("appointmentId") Long appointmentId,
+            @Param("customerId") Long customerId
+    );
+
 }

@@ -377,7 +377,20 @@ public class AppointmentService {
         }
 
         String reason = validateCancellationReason(cancellationReason);
-        Appointment appointment = findAppointmentByIdForUpdate(id);
+
+        if (id == null || id <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Valid appointment ID is required"
+            );
+        }
+
+        Appointment appointment = appointmentRepository
+                .findByIdAndCustomerIdForUpdate(id, principal.customerId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Appointment not found"
+                ));
 
         if (appointment.getCustomer() == null
                 || !principal.customerId().equals(

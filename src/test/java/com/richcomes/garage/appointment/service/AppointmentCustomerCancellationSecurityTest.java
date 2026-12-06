@@ -53,7 +53,7 @@ class AppointmentCustomerCancellationSecurityTest {
                 AppointmentStatus.PENDING
         );
 
-        when(appointmentRepository.findByIdForUpdate(APPOINTMENT_ID))
+        when(appointmentRepository.findByIdAndCustomerIdForUpdate(APPOINTMENT_ID, CUSTOMER_ID))
                 .thenReturn(Optional.of(appointment));
 
         when(appointmentRepository.save(appointment))
@@ -86,20 +86,18 @@ class AppointmentCustomerCancellationSecurityTest {
         );
 
         assertNotNull(response.getCancelledAt());
+        assertEquals(AppointmentStatus.CANCELLED, appointment.getStatus());
 
+        verify(appointmentRepository).findByIdAndCustomerIdForUpdate(APPOINTMENT_ID, CUSTOMER_ID);
+        verify(appointmentRepository, never()).findByIdForUpdate(any());
         verify(appointmentRepository).save(appointment);
     }
 
     @Test
     void shouldRejectCancellationOfAnotherCustomersAppointment() {
 
-        Appointment appointment = appointment(
-                99L,
-                AppointmentStatus.PENDING
-        );
-
-        when(appointmentRepository.findByIdForUpdate(APPOINTMENT_ID))
-                .thenReturn(Optional.of(appointment));
+        when(appointmentRepository.findByIdAndCustomerIdForUpdate(APPOINTMENT_ID, CUSTOMER_ID))
+                .thenReturn(Optional.empty());
 
         assertError(
                 HttpStatus.NOT_FOUND,
@@ -110,24 +108,16 @@ class AppointmentCustomerCancellationSecurityTest {
                 )
         );
 
-        assertEquals(
-                AppointmentStatus.PENDING,
-                appointment.getStatus()
-        );
-
+        verify(appointmentRepository).findByIdAndCustomerIdForUpdate(APPOINTMENT_ID, CUSTOMER_ID);
+        verify(appointmentRepository, never()).findByIdForUpdate(any());
         verify(appointmentRepository, never()).save(any());
     }
 
     @Test
     void shouldRejectCancellationOfUnlinkedGuestAppointment() {
 
-        Appointment appointment = appointment(
-                null,
-                AppointmentStatus.PENDING
-        );
-
-        when(appointmentRepository.findByIdForUpdate(APPOINTMENT_ID))
-                .thenReturn(Optional.of(appointment));
+        when(appointmentRepository.findByIdAndCustomerIdForUpdate(APPOINTMENT_ID, CUSTOMER_ID))
+                .thenReturn(Optional.empty());
 
         assertError(
                 HttpStatus.NOT_FOUND,
@@ -138,6 +128,8 @@ class AppointmentCustomerCancellationSecurityTest {
                 )
         );
 
+        verify(appointmentRepository).findByIdAndCustomerIdForUpdate(APPOINTMENT_ID, CUSTOMER_ID);
+        verify(appointmentRepository, never()).findByIdForUpdate(any());
         verify(appointmentRepository, never()).save(any());
     }
 
@@ -151,6 +143,21 @@ class AppointmentCustomerCancellationSecurityTest {
     void shouldRejectCancellationOfAlreadyCancelledAppointment() {
 
         assertInvalidStatus(AppointmentStatus.CANCELLED);
+    }
+
+    @Test
+    void shouldRejectCustomerCancellationOfRejectedAppointment() {
+        assertInvalidStatus(AppointmentStatus.REJECTED);
+    }
+
+    @Test
+    void shouldRejectCustomerCancellationOfDoneAppointment() {
+        assertInvalidStatus(AppointmentStatus.DONE);
+    }
+
+    @Test
+    void shouldRejectCustomerCancellationOfNotCompletedAppointment() {
+        assertInvalidStatus(AppointmentStatus.NOT_COMPLETED);
     }
 
     @Test
@@ -290,7 +297,7 @@ class AppointmentCustomerCancellationSecurityTest {
     @Test
     void shouldReturnNotFoundWhenAppointmentDoesNotExist() {
 
-        when(appointmentRepository.findByIdForUpdate(APPOINTMENT_ID))
+        when(appointmentRepository.findByIdAndCustomerIdForUpdate(APPOINTMENT_ID, CUSTOMER_ID))
                 .thenReturn(Optional.empty());
 
         assertError(
@@ -302,6 +309,8 @@ class AppointmentCustomerCancellationSecurityTest {
                 )
         );
 
+        verify(appointmentRepository).findByIdAndCustomerIdForUpdate(APPOINTMENT_ID, CUSTOMER_ID);
+        verify(appointmentRepository, never()).findByIdForUpdate(any());
         verify(appointmentRepository, never()).save(any());
     }
 
@@ -312,7 +321,7 @@ class AppointmentCustomerCancellationSecurityTest {
                 status
         );
 
-        when(appointmentRepository.findByIdForUpdate(APPOINTMENT_ID))
+        when(appointmentRepository.findByIdAndCustomerIdForUpdate(APPOINTMENT_ID, CUSTOMER_ID))
                 .thenReturn(Optional.of(appointment));
 
         assertError(
@@ -326,6 +335,8 @@ class AppointmentCustomerCancellationSecurityTest {
 
         assertEquals(status, appointment.getStatus());
 
+        verify(appointmentRepository).findByIdAndCustomerIdForUpdate(APPOINTMENT_ID, CUSTOMER_ID);
+        verify(appointmentRepository, never()).findByIdForUpdate(any());
         verify(appointmentRepository, never()).save(any());
     }
 
