@@ -21,7 +21,7 @@ BEGIN
 END
 $guard$;
 CREATE SCHEMA richcomes_ownership_rehearsal;
-SET LOCAL search_path=pg_catalog,richcomes_ownership_rehearsal;
+SET LOCAL search_path=richcomes_ownership_rehearsal,pg_catalog;
 CREATE TABLE customers (
     id bigint PRIMARY KEY CHECK(id>0), active boolean NOT NULL
 );
