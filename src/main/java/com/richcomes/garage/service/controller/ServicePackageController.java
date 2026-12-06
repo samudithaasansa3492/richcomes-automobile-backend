@@ -1,5 +1,7 @@
 package com.richcomes.garage.service.controller;
 
+import com.richcomes.garage.service.dto.AddPackageToJobRequest;
+import com.richcomes.garage.service.dto.AddPackageToJobResponse;
 import com.richcomes.garage.service.dto.ServicePackageDTO;
 import com.richcomes.garage.service.service.ServicePackageService;
 
@@ -104,5 +106,15 @@ public class ServicePackageController {
                         excludedServiceItemIds
                 )
         );
+    }
+
+    // ADD PACKAGE TO JOB CARD
+    @PostMapping("/add-to-job")
+    public ResponseEntity<AddPackageToJobResponse> addPackageToJob(
+            @RequestBody AddPackageToJobRequest request) {
+
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(service.addPackageToJob(request));
     }
 }

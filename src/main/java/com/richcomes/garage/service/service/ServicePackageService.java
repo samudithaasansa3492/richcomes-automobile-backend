@@ -1,6 +1,8 @@
 package com.richcomes.garage.service.service;
 
 import com.richcomes.garage.service.dto.ServicePackageDTO;
+import com.richcomes.garage.service.dto.AddPackageToJobRequest;
+import com.richcomes.garage.service.dto.AddPackageToJobResponse;
 
 import java.util.List;
 
@@ -28,5 +30,10 @@ public interface ServicePackageService {
     ServicePackageDTO customizePackage(
             Long packageId,
             List<Long> excludedServiceItemIds
+    );
+
+    // ADD SERVICE PACKAGE TO JOB CARD
+    AddPackageToJobResponse addPackageToJob(
+            AddPackageToJobRequest request
     );
 }

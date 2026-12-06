@@ -1,13 +1,22 @@
 package com.richcomes.garage.service.service.impl;
 
+import com.richcomes.garage.service.dto.AddPackageToJobRequest;
+import com.richcomes.garage.service.dto.AddPackageToJobResponse;
+import com.richcomes.garage.service.dto.ServiceJobItemDTO;
 import com.richcomes.garage.service.dto.ServicePackageDTO;
 import com.richcomes.garage.service.dto.ServicePackageItemDTO;
+
 import com.richcomes.garage.service.entity.ServiceItem;
+import com.richcomes.garage.service.entity.ServiceJob;
 import com.richcomes.garage.service.entity.ServicePackage;
 import com.richcomes.garage.service.entity.ServicePackageItem;
+
 import com.richcomes.garage.service.repository.ServiceItemRepository;
+import com.richcomes.garage.service.repository.ServiceJobRepository;
 import com.richcomes.garage.service.repository.ServicePackageRepository;
 import com.richcomes.garage.service.repository.ServicePackageItemRepository;
+
+import com.richcomes.garage.service.service.ServiceJobItemService;
 import com.richcomes.garage.service.service.ServicePackageService;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,16 +37,22 @@ public class ServicePackageServiceImpl
     private final ServicePackageRepository repository;
     private final ServicePackageItemRepository packageItemRepository;
     private final ServiceItemRepository serviceItemRepository;
+    private final ServiceJobRepository jobRepository;
+    private final ServiceJobItemService jobItemService;
 
     @Autowired
     public ServicePackageServiceImpl(
             ServicePackageRepository repository,
             ServicePackageItemRepository packageItemRepository,
-            ServiceItemRepository serviceItemRepository) {
+            ServiceItemRepository serviceItemRepository,
+            ServiceJobRepository jobRepository,
+            ServiceJobItemService jobItemService) {
 
         this.repository = repository;
         this.packageItemRepository = packageItemRepository;
         this.serviceItemRepository = serviceItemRepository;
+        this.jobRepository = jobRepository;
+        this.jobItemService = jobItemService;
     }
 
     // =====================================================
@@ -47,6 +62,7 @@ public class ServicePackageServiceImpl
     private String normalizePackageCode(String code) {
 
         if (code == null || code.isBlank()) {
+
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Package code is required"
@@ -57,6 +73,7 @@ public class ServicePackageServiceImpl
                 .toUpperCase(Locale.ROOT);
 
         if (!normalized.matches("[A-Z0-9-]{1,50}")) {
+
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Invalid package code"
@@ -86,7 +103,7 @@ public class ServicePackageServiceImpl
     }
 
     // =====================================================
-    // CALCULATE INDIVIDUAL SERVICE PRICE
+    // CALCULATE SERVICE PRICE
     // =====================================================
 
     private BigDecimal calculateServicePrice(ServiceItem item) {
@@ -171,7 +188,7 @@ public class ServicePackageServiceImpl
     }
 
     // =====================================================
-    // PACKAGE ITEM TO DTO
+    // PACKAGE ITEM ENTITY TO DTO
     // =====================================================
 
     private ServicePackageItemDTO convertItemToDTO(
@@ -202,7 +219,7 @@ public class ServicePackageServiceImpl
     }
 
     // =====================================================
-    // PACKAGE TO DTO
+    // PACKAGE ENTITY TO DTO
     // =====================================================
 
     private ServicePackageDTO convertToDTO(
@@ -215,11 +232,7 @@ public class ServicePackageServiceImpl
         dto.setPackageCode(entity.getPackageCode());
         dto.setName(entity.getName());
         dto.setDescription(entity.getDescription());
-
-        dto.setIsCustomizable(
-                entity.getIsCustomizable()
-        );
-
+        dto.setIsCustomizable(entity.getIsCustomizable());
         dto.setIsActive(entity.getIsActive());
         dto.setCreatedAt(entity.getCreatedAt());
         dto.setUpdatedAt(entity.getUpdatedAt());
@@ -237,8 +250,12 @@ public class ServicePackageServiceImpl
                 );
 
         dto.setItems(items);
+
         dto.setTotalPrice(
-                totalPrice.setScale(2, RoundingMode.HALF_UP)
+                totalPrice.setScale(
+                        2,
+                        RoundingMode.HALF_UP
+                )
         );
 
         return dto;
@@ -248,15 +265,16 @@ public class ServicePackageServiceImpl
             ServicePackage entity) {
 
         List<ServicePackageItem> items =
-                packageItemRepository.findByServicePackageId(
-                        entity.getId()
-                );
+                packageItemRepository
+                        .findByServicePackageId(
+                                entity.getId()
+                        );
 
         return convertToDTO(entity, items);
     }
 
     // =====================================================
-    // VALIDATE PACKAGE ITEMS
+    // VALIDATE AND BUILD PACKAGE ITEMS
     // =====================================================
 
     private List<ServicePackageItem> buildPackageItems(
@@ -294,6 +312,7 @@ public class ServicePackageServiceImpl
             Long serviceItemId =
                     requestedItem.getServiceItemId();
 
+            // Prevent duplicate services
             if (!serviceIds.add(serviceItemId)) {
 
                 throw new ResponseStatusException(
@@ -312,6 +331,7 @@ public class ServicePackageServiceImpl
                                     )
                             );
 
+            // Reject inactive services
             if (!Boolean.TRUE.equals(
                     serviceItem.getIsActive())) {
 
@@ -334,6 +354,7 @@ public class ServicePackageServiceImpl
                 );
             }
 
+            // Validate service pricing
             calculateServicePrice(serviceItem);
 
             ServicePackageItem packageItem =
@@ -384,7 +405,9 @@ public class ServicePackageServiceImpl
         entity.setDescription(dto.getDescription());
 
         entity.setIsCustomizable(
-                Boolean.TRUE.equals(dto.getIsCustomizable())
+                Boolean.TRUE.equals(
+                        dto.getIsCustomizable()
+                )
         );
 
         entity.setIsActive(
@@ -457,7 +480,8 @@ public class ServicePackageServiceImpl
 
     @Override
     @Transactional(readOnly = true)
-    public ServicePackageDTO getPackageByCode(String code) {
+    public ServicePackageDTO getPackageByCode(
+            String code) {
 
         ServicePackage entity =
                 repository.findByPackageCode(
@@ -481,6 +505,14 @@ public class ServicePackageServiceImpl
     public ServicePackageDTO updatePackage(
             Long id,
             ServicePackageDTO dto) {
+
+        if (id == null || id <= 0 || dto == null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invalid package update request"
+            );
+        }
 
         ServicePackage existing = repository
                 .findLockedById(id)
@@ -510,11 +542,17 @@ public class ServicePackageServiceImpl
         }
 
         if (dto.getName() != null) {
-            existing.setName(validateName(dto.getName()));
+
+            existing.setName(
+                    validateName(dto.getName())
+            );
         }
 
         if (dto.getDescription() != null) {
-            existing.setDescription(dto.getDescription());
+
+            existing.setDescription(
+                    dto.getDescription()
+            );
         }
 
         if (dto.getIsCustomizable() != null) {
@@ -526,7 +564,9 @@ public class ServicePackageServiceImpl
 
         if (dto.getIsActive() != null) {
 
-            existing.setIsActive(dto.getIsActive());
+            existing.setIsActive(
+                    dto.getIsActive()
+            );
         }
 
         List<ServicePackageItem> items;
@@ -538,7 +578,9 @@ public class ServicePackageServiceImpl
                     dto.getItems()
             );
 
-            packageItemRepository.deleteByServicePackageId(id);
+            packageItemRepository
+                    .deleteByServicePackageId(id);
+
             packageItemRepository.flush();
 
             items = packageItemRepository.saveAll(items);
@@ -617,6 +659,14 @@ public class ServicePackageServiceImpl
 
         if (excludedServiceItemIds != null) {
 
+            if (excludedServiceItemIds.size() > 100) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Too many excluded services"
+                );
+            }
+
             for (Long id : excludedServiceItemIds) {
 
                 if (id == null || id <= 0) {
@@ -653,7 +703,8 @@ public class ServicePackageServiceImpl
 
         for (ServicePackageItem item : originalItems) {
 
-            Long serviceId = item.getServiceItem().getId();
+            Long serviceId =
+                    item.getServiceItem().getId();
 
             availableServiceIds.add(serviceId);
 
@@ -699,7 +750,150 @@ public class ServicePackageServiceImpl
             );
         }
 
-        // Return customized estimate without changing database
+        // Original package is not modified
         return convertToDTO(entity, selectedItems);
+    }
+
+    // =====================================================
+    // ADD SERVICE PACKAGE TO JOB CARD
+    // =====================================================
+
+    @Override
+    @Transactional
+    public AddPackageToJobResponse addPackageToJob(
+            AddPackageToJobRequest request) {
+
+        // Validate request
+        if (request == null ||
+                request.getServiceJobId() == null ||
+                request.getServicePackageId() == null ||
+                request.getServiceJobId() <= 0 ||
+                request.getServicePackageId() <= 0) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Valid job ID and package ID are required"
+            );
+        }
+
+        Long jobId = request.getServiceJobId();
+        Long packageId = request.getServicePackageId();
+
+        // Lock service job
+        ServiceJob job = jobRepository
+                .findLockedById(jobId)
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Service job not found"
+                        )
+                );
+
+        // Validate job status
+        if (job.getStatus() != ServiceJob.JobStatus.PENDING &&
+                job.getStatus() !=
+                        ServiceJob.JobStatus.IN_PROGRESS) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Package cannot be added to this job status"
+            );
+        }
+
+        // Lock package during selection
+        repository.findLockedById(packageId)
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Service package not found"
+                        )
+                );
+
+        // Validate and customize package
+        ServicePackageDTO selectedPackage =
+                customizePackage(
+                        packageId,
+                        request.getExcludedServiceItemIds()
+                );
+
+        // Load existing job items
+        Set<Long> existingServiceIds =
+                new HashSet<>();
+
+        for (ServiceJobItemDTO existingItem :
+                jobItemService.getItemsByJobId(jobId)) {
+
+            existingServiceIds.add(
+                    existingItem.getServiceItemId()
+            );
+        }
+
+        // Prevent duplicate services
+        for (ServicePackageItemDTO item :
+                selectedPackage.getItems()) {
+
+            if (existingServiceIds.contains(
+                    item.getServiceItemId())) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "A selected service already exists in this job"
+                );
+            }
+        }
+
+        List<ServiceJobItemDTO> addedItems =
+                new ArrayList<>();
+
+        BigDecimal totalAmount = BigDecimal.ZERO;
+
+        // Add selected package items to Job Card
+        for (ServicePackageItemDTO packageItem :
+                selectedPackage.getItems()) {
+
+            ServiceJobItemDTO jobItemDTO =
+                    new ServiceJobItemDTO();
+
+            jobItemDTO.setServiceJobId(jobId);
+
+            jobItemDTO.setServiceItemId(
+                    packageItem.getServiceItemId()
+            );
+
+            // Use existing automatic pricing logic
+            ServiceJobItemDTO savedItem =
+                    jobItemService.addJobItem(jobItemDTO);
+
+            addedItems.add(savedItem);
+
+            totalAmount = totalAmount.add(
+                    savedItem.getTotalAmount()
+            );
+        }
+
+        // Build response
+        AddPackageToJobResponse response =
+                new AddPackageToJobResponse();
+
+        response.setServiceJobId(jobId);
+        response.setServicePackageId(packageId);
+        response.setPackageCode(
+                selectedPackage.getPackageCode()
+        );
+        response.setPackageName(
+                selectedPackage.getName()
+        );
+        response.setAddedItemCount(addedItems.size());
+
+        response.setTotalAmount(
+                totalAmount.setScale(
+                        2,
+                        RoundingMode.HALF_UP
+                )
+        );
+
+        response.setJobItems(addedItems);
+
+        return response;
     }
 }
