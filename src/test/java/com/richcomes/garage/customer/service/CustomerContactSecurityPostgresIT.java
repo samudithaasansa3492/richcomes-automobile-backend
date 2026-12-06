@@ -963,6 +963,36 @@ class CustomerContactSecurityPostgresIT {
     }
 
 
+    @Test
+    void contactFirstBlocksConcurrentSuspensionUntilContactCommit() throws Exception {
+        Fixture fixture = createFixture(true);
+        String bearer = assertBearerInitiallyUsable(fixture);
+
+        // Unlike the post-commit ordering test, both transactions overlap.
+        // The helper observes pg_blocking_pids before releasing the first.
+        assertSecondWaitsForFirst(
+                () -> updateBothContacts(fixture),
+                () -> customerService.suspendCustomer(fixture.customerId(), fixture.actor())
+        );
+
+        assertStatusAndContactSecurity(fixture, CustomerStatus.SUSPENDED, bearer);
+    }
+
+    @Test
+    void contactFirstBlocksConcurrentReactivationUntilContactCommit() throws Exception {
+        Fixture fixture = createFixture(true);
+        String bearer = assertBearerInitiallyUsable(fixture);
+        customerService.suspendCustomer(fixture.customerId(), fixture.actor());
+        assertEquals(CustomerStatus.SUSPENDED, loadCustomer(fixture).getStatus());
+
+        assertSecondWaitsForFirst(
+                () -> updateBothContacts(fixture),
+                () -> customerService.activateCustomer(fixture.customerId(), fixture.actor())
+        );
+
+        assertStatusAndContactSecurity(fixture, CustomerStatus.ACTIVE, bearer);
+    }
+
     private String assertBearerInitiallyUsable(Fixture fixture) throws Exception {
         String bearer = customerBearer(fixture);
         mvc.perform(get("/api/customer/me").header("Authorization", bearer)).andExpect(status().isOk());
