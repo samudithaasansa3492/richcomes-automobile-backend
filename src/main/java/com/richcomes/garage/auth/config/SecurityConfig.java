@@ -217,7 +217,10 @@ public class SecurityConfig {
                                 "/api/v1/reports/comprehensive")
                         .hasAuthority("report:read")
 
-                        .requestMatchers(HttpMethod.GET, "/api/v1/history", "/api/v1/history/**")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/history", "/api/v1/history/{id:[0-9]+}",
+                                "/api/v1/history/test", "/api/v1/history/vehicle/{vehicleId:[0-9]+}",
+                                "/api/v1/history/job/{jobId:[0-9]+}",
+                                "/api/v1/history/technician/{technicianId:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}}")
                         .hasAuthority("history:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/history")
                         .hasAuthority("history:create")
@@ -226,7 +229,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/history/{id}")
                         .hasAuthority("history:delete")
 
-                        .requestMatchers(HttpMethod.GET, "/api/v1/reminders", "/api/v1/reminders/**")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/reminders", "/api/v1/reminders/{id:[0-9]+}",
+                                "/api/v1/reminders/due", "/api/v1/reminders/vehicle/{vehicleId:[0-9]+}",
+                                "/api/v1/reminders/customer/{customerId:[0-9]+}")
                         .hasAuthority("reminder:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/reminders",
                                 "/api/v1/reminders/generate-from-history")
@@ -237,7 +242,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/reminders/{id}")
                         .hasAuthority("reminder:delete")
 
-                        .requestMatchers(HttpMethod.GET, "/api/v1/notifications", "/api/v1/notifications/**")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/notifications", "/api/v1/notifications/{id:[0-9]+}",
+                                "/api/v1/notifications/test", "/api/v1/notifications/customer/{customerId:[0-9]+}",
+                                "/api/v1/notifications/vehicle/{vehicleId:[0-9]+}")
                         .hasAuthority("notification:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/notifications/send",
                                 "/api/v1/notifications/{id}/retry")
@@ -246,7 +253,10 @@ public class SecurityConfig {
                         .hasAuthority("notification:delete")
 
                         // Audit read is OWNER-only and deliberately NOT delegatable.
-                        .requestMatchers(HttpMethod.GET, "/api/v1/audit-logs", "/api/v1/audit-logs/**")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/audit-logs", "/api/v1/audit-logs/{id:[0-9]+}",
+                                "/api/v1/audit-logs/entity/{entityType}/{entityId:[0-9]+}",
+                                "/api/v1/audit-logs/date-range", "/api/v1/audit-logs/actor/{actorUserId:[0-9]+}",
+                                "/api/v1/audit-logs/action/{action}")
                         .hasAuthority("audit:read")
 
                         .anyRequest().denyAll())

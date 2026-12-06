@@ -79,6 +79,8 @@ class CustomerContactSecurityPostgresIT {
 
     private static final String ACCOUNT_CREATED = "CUSTOMER_ACCOUNT_CREATED_DISABLED";
     private static final String IDENTITY_REVOKED = "CUSTOMER_EMAIL_CHANGED_IDENTITY_REVOKED";
+    private static final String SUSPENSION_TOKENS_REVOKED = "CUSTOMER_SUSPENSION_TOKENS_REVOKED";
+    private static final String REACTIVATION_TOKENS_REVOKED = "CUSTOMER_REACTIVATION_TOKENS_REVOKED";
     private static final String RECOVERY_REQUESTED = "RESET_PASSWORD_REQUESTED";
     private static final String PASSWORD_RECOVERED = "PASSWORD_RECOVERED_TOKENS_REVOKED";
     private static final String RECOVERED_PASSWORD = "synthetic recovery replacement password";
@@ -877,7 +879,14 @@ class CustomerContactSecurityPostgresIT {
                 },
                 () -> updateBothContacts(fixture));
 
-        assertStatusAndContactSecurity(fixture, CustomerStatus.SUSPENDED, bearer);
+        assertStatusAndContactSecurity(
+                fixture,
+                CustomerStatus.SUSPENDED,
+                bearer,
+                2,
+                List.of("CUSTOMER_SUSPENDED"),
+                SUSPENSION_TOKENS_REVOKED, IDENTITY_REVOKED
+        );
     }
 
     @Test
@@ -893,7 +902,14 @@ class CustomerContactSecurityPostgresIT {
                 )
         );
 
-        assertStatusAndContactSecurity(fixture, CustomerStatus.SUSPENDED, bearer);
+        assertStatusAndContactSecurity(
+                fixture,
+                CustomerStatus.SUSPENDED,
+                bearer,
+                2,
+                List.of("CUSTOMER_SUSPENDED"),
+                SUSPENSION_TOKENS_REVOKED, IDENTITY_REVOKED
+        );
     }
 
 
@@ -926,7 +942,10 @@ class CustomerContactSecurityPostgresIT {
         assertStatusAndContactSecurity(
                 fixture,
                 CustomerStatus.ACTIVE,
-                bearer
+                bearer,
+                3,
+                List.of("CUSTOMER_SUSPENDED", "CUSTOMER_ACTIVATED"),
+                SUSPENSION_TOKENS_REVOKED, REACTIVATION_TOKENS_REVOKED, IDENTITY_REVOKED
         );
     }
 
@@ -958,7 +977,10 @@ class CustomerContactSecurityPostgresIT {
         assertStatusAndContactSecurity(
                 fixture,
                 CustomerStatus.ACTIVE,
-                bearer
+                bearer,
+                3,
+                List.of("CUSTOMER_SUSPENDED", "CUSTOMER_ACTIVATED"),
+                SUSPENSION_TOKENS_REVOKED, REACTIVATION_TOKENS_REVOKED, IDENTITY_REVOKED
         );
     }
 
@@ -975,7 +997,14 @@ class CustomerContactSecurityPostgresIT {
         customerService.updateCustomer(fixture.customerId(), request, fixture.actor());
     }
 
-    private void assertStatusAndContactSecurity(Fixture fixture, CustomerStatus expectedStatus, String bearer) {
+    private void assertStatusAndContactSecurity(
+            Fixture fixture,
+            CustomerStatus expectedStatus,
+            String bearer,
+            int credentialVersionIncrements,
+            List<String> expectedBusinessActions,
+            String... expectedSecurityEvents
+    ) {
         Customer customer = loadCustomer(fixture);
         assertAll(
                 () -> assertEquals(expectedStatus, customer.getStatus()),
@@ -985,9 +1014,14 @@ class CustomerContactSecurityPostgresIT {
                 () -> assertFalse(customer.isEmailConsent(), "Email consent must be cleared"),
                 () -> assertFalse(customer.isMobileVerified(), "Mobile verification must be cleared"),
                 () -> assertFalse(customer.isSmsConsent(), "SMS consent must be cleared"),
-                () -> assertRevoked(fixture),
+                () -> assertClearedIdentity(loadAccount(fixture), fixture.version() + credentialVersionIncrements),
                 () -> assertEquals(0, challengeCount(fixture)),
-                () -> assertAuditCodes(fixture.accountId(), IDENTITY_REVOKED),
+                () -> assertAuditCodes(fixture.accountId(), expectedSecurityEvents),
+                () -> assertEquals(expectedBusinessActions, sql.queryForList("""
+                        SELECT action FROM garage.audit_logs
+                        WHERE entity_type = 'CUSTOMER' AND entity_id = ?
+                        ORDER BY id
+                        """, String.class, fixture.customerId())),
                 () -> mvc.perform(get("/api/customer/me").header("Authorization", bearer))
                         .andExpect(status().isUnauthorized()));
     }
