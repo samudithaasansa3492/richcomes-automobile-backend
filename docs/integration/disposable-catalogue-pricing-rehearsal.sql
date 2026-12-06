@@ -65,9 +65,9 @@ ALTER TABLE garage.service_items
         CASE
           WHEN pricing_type IS NULL THEN fixed_price IS NULL AND default_labour_rate IS NULL
                                            AND is_active IS NOT TRUE
-          WHEN pricing_type='FIXED' THEN fixed_price IS NOT NULL AND fixed_price>0
+          WHEN pricing_type='FIXED' THEN fixed_price IS NOT NULL AND fixed_price>0 AND fixed_price<>'NaN'::numeric
                                            AND default_labour_rate IS NULL
-          WHEN pricing_type='HOURLY' THEN default_labour_rate IS NOT NULL AND default_labour_rate>0
+          WHEN pricing_type='HOURLY' THEN default_labour_rate IS NOT NULL AND default_labour_rate>0 AND default_labour_rate<>'NaN'::numeric
                                            AND fixed_price IS NULL
           WHEN pricing_type='FREE' THEN fixed_price IS NULL AND default_labour_rate IS NULL
           ELSE false
@@ -132,6 +132,16 @@ BEGIN
     BEGIN
         UPDATE garage.service_items SET pricing_type='OTHER' WHERE id=f.item_id;
         RAISE EXCEPTION 'Unknown price mode accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        UPDATE garage.service_items SET fixed_price='NaN'::numeric WHERE id=f.item_id+1;
+        RAISE EXCEPTION 'Nonfinite FIXED price accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        UPDATE garage.service_items SET default_labour_rate='NaN'::numeric WHERE id=f.item_id+2;
+        RAISE EXCEPTION 'Nonfinite HOURLY rate accepted';
     EXCEPTION WHEN check_violation THEN NULL;
     END;
     -- Original NOT NULL price still blocks otherwise-valid application inserts.
