@@ -353,6 +353,10 @@ if [[ "${OSTYPE:-}" != msys* && "${OSTYPE:-}" != cygwin* ]]; then
     docker exec -i "$NAME" psql -X -v ON_ERROR_STOP=1 \
         -h /var/run/postgresql -U postgres -d richcomes_context \
         < docs/integration/disposable-schema-reconciliation-rehearsal.sql
+    echo "=== Rollback-only service code and pricing rehearsal ==="
+    docker exec -i "$NAME" psql -X -v ON_ERROR_STOP=1 \
+        -h /var/run/postgresql -U postgres -d richcomes_context \
+        < docs/integration/disposable-catalogue-pricing-rehearsal.sql
 
     # Validation-only numbering proof. This schema is deliberately separate
     # from garage; no production sequence, migration or Java mapping is added.
