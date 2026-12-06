@@ -1178,6 +1178,85 @@ class SecurityFlowTest {
         }
     }
 
+    private static final List<String> STAFF_VEHICLE_READS = List.of(
+            "/api/v1/vehicles", "/api/v1/vehicles/7",
+            "/api/v1/vehicles/number/ABC-1234", "/api/v1/vehicles/customer/7");
+    private static final List<String> STAFF_APPOINTMENT_READS = List.of(
+            "/api/v1/appointments", "/api/v1/appointments/today",
+            "/api/v1/appointments/schedule?date=2030-05-10",
+            "/api/v1/appointments/7", "/api/v1/appointments/status/APPROVED",
+            "/api/v1/appointments/date/2030-05-10", "/api/v1/appointments/mobile/0770000000",
+            "/api/v1/appointments/vehicle/ABC-1234");
+
+    @Test
+    void explicitStaffReadRoutesPreserveOwnerAndFailClosedForFutureRoutes() throws Exception {
+        assignOwnerPermission("vehicle:read", "Read vehicles");
+        account.getRoles().iterator().next().grantPermission(new Permission("appointment:read", "Read appointments"));
+        String bearer = "Bearer " + token;
+        assertStaffReadStatus(STAFF_VEHICLE_READS, bearer, 200);
+        assertStaffReadStatus(STAFF_APPOINTMENT_READS, bearer, 200);
+        for (String module : List.of("vehicles", "appointments")) {
+            for (String suffix : List.of("/future-sensitive", "/7/future-sensitive")) {
+                mvc.perform(get("/api/v1/" + module + suffix).header("Authorization", bearer))
+                        .andExpect(status().isForbidden());
+            }
+        }
+        mvc.perform(get("/api/v1/vehicles/customer/future-sensitive").header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void cashierReadPermissionsRemainIndependentAndRevocationImmediate() throws Exception {
+        var vehicle = new Permission("vehicle:read", "Read vehicles");
+        var appointment = new Permission("appointment:read", "Read appointments");
+        role.grantPermission(vehicle);
+        role.grantPermission(appointment);
+        String bearer = "Bearer " + token;
+        assertStaffReadStatus(STAFF_VEHICLE_READS, bearer, 403);
+        assertStaffReadStatus(STAFF_APPOINTMENT_READS, bearer, 403);
+        account.grantDirectPermission(vehicle);
+        assertStaffReadStatus(STAFF_VEHICLE_READS, bearer, 200);
+        assertStaffReadStatus(STAFF_APPOINTMENT_READS, bearer, 403);
+        account.grantDirectPermission(appointment);
+        assertStaffReadStatus(STAFF_APPOINTMENT_READS, bearer, 200);
+        account.revokeDirectPermission(vehicle);
+        assertStaffReadStatus(STAFF_VEHICLE_READS, bearer, 403);
+        account.revokeDirectPermission(appointment);
+        assertStaffReadStatus(STAFF_APPOINTMENT_READS, bearer, 403);
+    }
+
+    @Test
+    void appointmentManageDoesNotGrantAppointmentRead() throws Exception {
+        assignOwnerPermission("appointment:manage", "Manage appointments");
+        assertStaffReadStatus(STAFF_APPOINTMENT_READS, "Bearer " + token, 403);
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void explicitStaffReadsDenyCustomerTechnicalAdminAndAnonymous() throws Exception {
+        String customer = vehicleListBearer(vehicleListCustomer(71L, 9L));
+        var admin = new Role("ADMIN", "Technical support");
+        admin.grantPermission(new Permission("vehicle:read", "Accidental vehicle grant"));
+        admin.grantPermission(new Permission("appointment:read", "Accidental appointment grant"));
+        String technical = registerSyntheticBearer(
+                UserAccount.technical("synthetic.technical", "synthetic-hash", admin), 72L);
+        for (var paths : List.of(STAFF_VEHICLE_READS, STAFF_APPOINTMENT_READS)) {
+            assertStaffReadStatus(paths, customer, 403);
+            assertStaffReadStatus(paths, technical, 403);
+            for (String path : paths) {
+                mvc.perform(get(path)).andExpect(status().isUnauthorized());
+            }
+        }
+        verifyNoInteractions(appointmentService);
+    }
+
+    private void assertStaffReadStatus(List<String> paths, String bearer, int expected) throws Exception {
+        for (String path : paths) {
+            mvc.perform(get(path).header("Authorization", bearer))
+                    .andExpect(status().is(expected));
+        }
+    }
+
     @Test
     void member06ReadRoutesAreExplicitlyAllowedButFutureRoutesFailClosed() throws Exception {
         var ownerRole = new Role("OWNER", "Business owner");
@@ -1263,7 +1342,9 @@ class SecurityFlowTest {
 
     @RestController
     static class BusinessProbe {
-        @GetMapping("/api/v1/vehicles") Map<String, Boolean> vehicles() { return Map.of("ok", true); }
+        @GetMapping({"/api/v1/vehicles", "/api/v1/vehicles/{id:[0-9]+}",
+                "/api/v1/vehicles/number/{vehicleNumber}", "/api/v1/vehicles/customer/{customerId}"})
+        Map<String, Boolean> vehicles() { return Map.of("ok", true); }
         @PutMapping("/api/v1/vehicles/{id}") Map<String, Boolean> updateVehicle() { return Map.of("ok", true); }
         // Test-only handlers deliberately include hypothetical future routes.
         // An unexpected grant must produce 200, not be hidden by an unmapped 404.

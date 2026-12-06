@@ -131,7 +131,10 @@ public class SecurityConfig {
 
                         // Garage business data: permission checks remain method-scoped
                         // and default-deny for unimplemented or future write endpoints.
-                        .requestMatchers(HttpMethod.GET, "/api/v1/vehicles", "/api/v1/vehicles/**")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/vehicles",
+                                "/api/v1/vehicles/{id:[0-9]+}",
+                                "/api/v1/vehicles/number/{vehicleNumber}",
+                                "/api/v1/vehicles/customer/{customerId:[0-9]+}")
                         .hasAuthority("vehicle:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/vehicles")
                         .hasAuthority("vehicle:create")
@@ -141,7 +144,13 @@ public class SecurityConfig {
                                 "/api/v1/vehicles/{id}/deactivate")
                         .hasAuthority("vehicle:update")
 
-                        .requestMatchers(HttpMethod.GET, "/api/v1/appointments", "/api/v1/appointments/**")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/appointments",
+                                "/api/v1/appointments/today", "/api/v1/appointments/schedule",
+                                "/api/v1/appointments/{id:[0-9]+}",
+                                "/api/v1/appointments/status/{status}",
+                                "/api/v1/appointments/date/{requestedDate}",
+                                "/api/v1/appointments/mobile/{mobile}",
+                                "/api/v1/appointments/vehicle/{vehicleNumber}")
                         .hasAuthority("appointment:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/appointments")
                         .hasAuthority("appointment:create")
