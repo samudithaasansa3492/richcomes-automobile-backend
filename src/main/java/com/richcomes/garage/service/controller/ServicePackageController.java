@@ -117,4 +117,21 @@ public class ServicePackageController {
                 .status(HttpStatus.CREATED)
                 .body(service.addPackageToJob(request));
     }
+
+    // VEHICLE-SPECIFIC PACKAGE ESTIMATE
+    @GetMapping("/{id}/estimate")
+    public ResponseEntity<ServicePackageDTO> estimatePackageForVehicle(
+            @PathVariable Long id,
+            @RequestParam Long vehicleId,
+            @RequestParam(required = false)
+            List<Long> excludedServiceItemIds) {
+
+        return ResponseEntity.ok(
+                service.estimatePackageForVehicle(
+                        id,
+                        vehicleId,
+                        excludedServiceItemIds
+                )
+        );
+    }
 }

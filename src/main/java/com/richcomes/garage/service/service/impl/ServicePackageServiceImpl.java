@@ -5,6 +5,7 @@ import com.richcomes.garage.service.dto.AddPackageToJobResponse;
 import com.richcomes.garage.service.dto.ServiceJobItemDTO;
 import com.richcomes.garage.service.dto.ServicePackageDTO;
 import com.richcomes.garage.service.dto.ServicePackageItemDTO;
+import com.richcomes.garage.service.dto.ServiceVehiclePricingDTO;
 
 import com.richcomes.garage.service.entity.ServiceItem;
 import com.richcomes.garage.service.entity.ServiceJob;
@@ -18,6 +19,10 @@ import com.richcomes.garage.service.repository.ServicePackageItemRepository;
 
 import com.richcomes.garage.service.service.ServiceJobItemService;
 import com.richcomes.garage.service.service.ServicePackageService;
+import com.richcomes.garage.service.service.ServiceVehiclePricingService;
+
+import com.richcomes.garage.vehicle.entity.Vehicle;
+import com.richcomes.garage.vehicle.service.VehicleService;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -39,6 +44,8 @@ public class ServicePackageServiceImpl
     private final ServiceItemRepository serviceItemRepository;
     private final ServiceJobRepository jobRepository;
     private final ServiceJobItemService jobItemService;
+    private final VehicleService vehicleService;
+    private final ServiceVehiclePricingService vehiclePricingService;
 
     @Autowired
     public ServicePackageServiceImpl(
@@ -46,13 +53,17 @@ public class ServicePackageServiceImpl
             ServicePackageItemRepository packageItemRepository,
             ServiceItemRepository serviceItemRepository,
             ServiceJobRepository jobRepository,
-            ServiceJobItemService jobItemService) {
+            ServiceJobItemService jobItemService,
+            VehicleService vehicleService,
+            ServiceVehiclePricingService vehiclePricingService) {
 
         this.repository = repository;
         this.packageItemRepository = packageItemRepository;
         this.serviceItemRepository = serviceItemRepository;
         this.jobRepository = jobRepository;
         this.jobItemService = jobItemService;
+        this.vehicleService = vehicleService;
+        this.vehiclePricingService = vehiclePricingService;
     }
 
     // =====================================================
@@ -103,7 +114,7 @@ public class ServicePackageServiceImpl
     }
 
     // =====================================================
-    // CALCULATE SERVICE PRICE
+    // CALCULATE DEFAULT SERVICE PRICE
     // =====================================================
 
     private BigDecimal calculateServicePrice(ServiceItem item) {
@@ -167,6 +178,89 @@ public class ServicePackageServiceImpl
     }
 
     // =====================================================
+    // CALCULATE VEHICLE-SPECIFIC SERVICE PRICE
+    // =====================================================
+
+    private BigDecimal calculateVehicleServicePrice(
+            ServiceItem item,
+            ServiceVehiclePricingDTO pricing) {
+
+        if (pricing == null ||
+                item.getPricingType() == null ||
+                item.getPricingType() != pricing.getPricingType()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Invalid vehicle pricing configuration"
+            );
+        }
+
+        BigDecimal amount;
+
+        switch (item.getPricingType()) {
+
+            case FIXED -> {
+
+                if (pricing.getFixedPrice() == null ||
+                        pricing.getFixedPrice().signum() <= 0) {
+
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Invalid vehicle-specific fixed price"
+                    );
+                }
+
+                amount = pricing.getFixedPrice();
+            }
+
+            case HOURLY -> {
+
+                Double hours = item.getStandardLabourHours();
+                BigDecimal rate = pricing.getLabourRate();
+
+                if (hours == null ||
+                        !Double.isFinite(hours) ||
+                        hours <= 0 ||
+                        rate == null ||
+                        rate.signum() <= 0) {
+
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Invalid hourly pricing configuration"
+                    );
+                }
+
+                amount = BigDecimal.valueOf(hours)
+                        .multiply(rate);
+            }
+
+            case FREE -> amount = BigDecimal.ZERO;
+
+            default -> throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Unsupported pricing type"
+            );
+        }
+
+        amount = amount.setScale(
+                2,
+                RoundingMode.HALF_UP
+        );
+
+        if (amount.compareTo(
+                new BigDecimal("99999999999999999.99")
+        ) > 0) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Calculated price exceeds supported range"
+            );
+        }
+
+        return amount;
+    }
+
+    // =====================================================
     // FIND PACKAGE
     // =====================================================
 
@@ -181,10 +275,12 @@ public class ServicePackageServiceImpl
         }
 
         return repository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Service package not found"
-                ));
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Service package not found"
+                        )
+                );
     }
 
     // =====================================================
@@ -312,7 +408,6 @@ public class ServicePackageServiceImpl
             Long serviceItemId =
                     requestedItem.getServiceItemId();
 
-            // Prevent duplicate services
             if (!serviceIds.add(serviceItemId)) {
 
                 throw new ResponseStatusException(
@@ -331,7 +426,6 @@ public class ServicePackageServiceImpl
                                     )
                             );
 
-            // Reject inactive services
             if (!Boolean.TRUE.equals(
                     serviceItem.getIsActive())) {
 
@@ -354,7 +448,6 @@ public class ServicePackageServiceImpl
                 );
             }
 
-            // Validate service pricing
             calculateServicePrice(serviceItem);
 
             ServicePackageItem packageItem =
@@ -469,9 +562,7 @@ public class ServicePackageServiceImpl
     @Transactional(readOnly = true)
     public ServicePackageDTO getPackageById(Long id) {
 
-        return loadPackageDTO(
-                findPackage(id)
-        );
+        return loadPackageDTO(findPackage(id));
     }
 
     // =====================================================
@@ -750,7 +841,6 @@ public class ServicePackageServiceImpl
             );
         }
 
-        // Original package is not modified
         return convertToDTO(entity, selectedItems);
     }
 
@@ -763,7 +853,6 @@ public class ServicePackageServiceImpl
     public AddPackageToJobResponse addPackageToJob(
             AddPackageToJobRequest request) {
 
-        // Validate request
         if (request == null ||
                 request.getServiceJobId() == null ||
                 request.getServicePackageId() == null ||
@@ -779,7 +868,6 @@ public class ServicePackageServiceImpl
         Long jobId = request.getServiceJobId();
         Long packageId = request.getServicePackageId();
 
-        // Lock service job
         ServiceJob job = jobRepository
                 .findLockedById(jobId)
                 .orElseThrow(() ->
@@ -789,7 +877,6 @@ public class ServicePackageServiceImpl
                         )
                 );
 
-        // Validate job status
         if (job.getStatus() != ServiceJob.JobStatus.PENDING &&
                 job.getStatus() !=
                         ServiceJob.JobStatus.IN_PROGRESS) {
@@ -800,7 +887,6 @@ public class ServicePackageServiceImpl
             );
         }
 
-        // Lock package during selection
         repository.findLockedById(packageId)
                 .orElseThrow(() ->
                         new ResponseStatusException(
@@ -809,14 +895,12 @@ public class ServicePackageServiceImpl
                         )
                 );
 
-        // Validate and customize package
         ServicePackageDTO selectedPackage =
                 customizePackage(
                         packageId,
                         request.getExcludedServiceItemIds()
                 );
 
-        // Load existing job items
         Set<Long> existingServiceIds =
                 new HashSet<>();
 
@@ -828,7 +912,6 @@ public class ServicePackageServiceImpl
             );
         }
 
-        // Prevent duplicate services
         for (ServicePackageItemDTO item :
                 selectedPackage.getItems()) {
 
@@ -847,7 +930,6 @@ public class ServicePackageServiceImpl
 
         BigDecimal totalAmount = BigDecimal.ZERO;
 
-        // Add selected package items to Job Card
         for (ServicePackageItemDTO packageItem :
                 selectedPackage.getItems()) {
 
@@ -860,7 +942,6 @@ public class ServicePackageServiceImpl
                     packageItem.getServiceItemId()
             );
 
-            // Use existing automatic pricing logic
             ServiceJobItemDTO savedItem =
                     jobItemService.addJobItem(jobItemDTO);
 
@@ -871,7 +952,6 @@ public class ServicePackageServiceImpl
             );
         }
 
-        // Build response
         AddPackageToJobResponse response =
                 new AddPackageToJobResponse();
 
@@ -895,5 +975,106 @@ public class ServicePackageServiceImpl
         response.setJobItems(addedItems);
 
         return response;
+    }
+
+    // =====================================================
+    // VEHICLE-SPECIFIC PACKAGE ESTIMATE
+    // =====================================================
+
+    @Override
+    @Transactional(readOnly = true)
+    public ServicePackageDTO estimatePackageForVehicle(
+            Long packageId,
+            Long vehicleId,
+            List<Long> excludedServiceItemIds) {
+
+        if (packageId == null ||
+                packageId <= 0 ||
+                vehicleId == null ||
+                vehicleId <= 0) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Valid package ID and vehicle ID are required"
+            );
+        }
+
+        // Load actual vehicle
+        Vehicle vehicle =
+                vehicleService.getVehicleEntityById(
+                        vehicleId
+                );
+
+        if (vehicle == null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Vehicle not found"
+            );
+        }
+
+        String vehicleType = vehicle.getVehicleType();
+
+        if (vehicleType == null ||
+                vehicleType.isBlank()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Vehicle type is not configured"
+            );
+        }
+
+        // Load and validate selected package
+        ServicePackageDTO selectedPackage =
+                customizePackage(
+                        packageId,
+                        excludedServiceItemIds
+                );
+
+        BigDecimal totalPrice = BigDecimal.ZERO;
+
+        // Calculate each selected service price
+        for (ServicePackageItemDTO packageItem :
+                selectedPackage.getItems()) {
+
+            ServiceItem serviceItem =
+                    serviceItemRepository
+                            .findById(
+                                    packageItem.getServiceItemId()
+                            )
+                            .orElseThrow(() ->
+                                    new ResponseStatusException(
+                                            HttpStatus.NOT_FOUND,
+                                            "Service item not found"
+                                    )
+                            );
+
+            // Resolve vehicle-specific pricing
+            ServiceVehiclePricingDTO pricing =
+                    vehiclePricingService.resolvePricing(
+                            serviceItem.getId(),
+                            vehicleType
+                    );
+
+            BigDecimal amount =
+                    calculateVehicleServicePrice(
+                            serviceItem,
+                            pricing
+                    );
+
+            packageItem.setEstimatedPrice(amount);
+
+            totalPrice = totalPrice.add(amount);
+        }
+
+        // Return calculated estimate
+        selectedPackage.setTotalPrice(
+                totalPrice.setScale(
+                        2,
+                        RoundingMode.HALF_UP
+                )
+        );
+
+        return selectedPackage;
     }
 }

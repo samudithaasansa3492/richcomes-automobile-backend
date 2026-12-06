@@ -36,4 +36,11 @@ public interface ServicePackageService {
     AddPackageToJobResponse addPackageToJob(
             AddPackageToJobRequest request
     );
+
+    // VEHICLE-SPECIFIC PACKAGE ESTIMATE
+    ServicePackageDTO estimatePackageForVehicle(
+            Long packageId,
+            Long vehicleId,
+            List<Long> excludedServiceItemIds
+    );
 }
