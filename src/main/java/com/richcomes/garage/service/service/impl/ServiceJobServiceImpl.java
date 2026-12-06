@@ -10,10 +10,19 @@ import com.richcomes.garage.service.dto.ServiceJobDTO;
 import com.richcomes.garage.service.entity.ServiceJob;
 import com.richcomes.garage.service.repository.ServiceJobRepository;
 import com.richcomes.garage.service.service.ServiceJobService;
+import com.richcomes.garage.vehicle.entity.Vehicle;
 import com.richcomes.garage.vehicle.service.VehicleService;
+
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,27 +31,17 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.List;
-import java.util.stream.Collectors;
-
-import com.richcomes.garage.vehicle.entity.Vehicle;
-import jakarta.persistence.criteria.Predicate;
-import jakarta.persistence.criteria.Root;
-import jakarta.persistence.criteria.Subquery;
-
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.domain.Specification;
-
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
-
+import java.util.stream.Collectors;
 
 @Service
 public class ServiceJobServiceImpl implements ServiceJobService {
 
-    private static final Logger log = LoggerFactory.getLogger(ServiceJobServiceImpl.class);
+    private static final Logger log =
+            LoggerFactory.getLogger(ServiceJobServiceImpl.class);
 
     private final ServiceJobRepository repository;
     private final VehicleService vehicleService;
@@ -51,11 +50,13 @@ public class ServiceJobServiceImpl implements ServiceJobService {
     private final AppointmentService appointmentService;
 
     @Autowired
-    public ServiceJobServiceImpl(ServiceJobRepository repository,
-                                 VehicleService vehicleService,
-                                 JobCompletionHistoryAdapter historyAdapter,
-                                 AppointmentRepository appointmentRepository,
-                                 AppointmentService appointmentService) {
+    public ServiceJobServiceImpl(
+            ServiceJobRepository repository,
+            VehicleService vehicleService,
+            JobCompletionHistoryAdapter historyAdapter,
+            AppointmentRepository appointmentRepository,
+            AppointmentService appointmentService) {
+
         this.repository = repository;
         this.vehicleService = vehicleService;
         this.historyAdapter = historyAdapter;
@@ -63,225 +64,615 @@ public class ServiceJobServiceImpl implements ServiceJobService {
         this.appointmentService = appointmentService;
     }
 
+    // =====================================================
+    // MILEAGE VALIDATION
+    // =====================================================
+
+    private Integer validateMileage(Integer mileage) {
+
+        if (mileage != null && mileage < 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Mileage cannot be negative"
+            );
+        }
+
+        return mileage;
+    }
+
+    // =====================================================
+    // COMPLETION NOTES VALIDATION
+    // =====================================================
+
+    private String validateCompletionNotes(String notes) {
+
+        if (notes == null) {
+            return null;
+        }
+
+        String normalized = notes.trim();
+
+        if (normalized.isEmpty() ||
+                normalized.length() > 5000) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Completion notes must contain 1 to 5000 characters"
+            );
+        }
+
+        return normalized;
+    }
+
+    // =====================================================
+    // RESOLVE SERVICE MILEAGE
+    // =====================================================
+
+    private Integer resolveServiceMileage(ServiceJob job) {
+
+        Integer mileage = job.getMileageAtService();
+
+        if (mileage == null && job.getVehicleId() != null) {
+
+            Vehicle vehicle =
+                    vehicleService.getVehicleEntityById(
+                            job.getVehicleId()
+                    );
+
+            if (vehicle != null &&
+                    vehicle.getCurrentMileage() != null) {
+
+                double currentMileage =
+                        vehicle.getCurrentMileage();
+
+                if (Double.isFinite(currentMileage) &&
+                        currentMileage >= 0 &&
+                        currentMileage <= Integer.MAX_VALUE) {
+
+                    mileage = (int) currentMileage;
+                }
+            }
+        }
+
+        if (mileage == null || mileage < 0) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Valid service mileage is required"
+            );
+        }
+
+        return mileage;
+    }
+
+    // =====================================================
+    // ENTITY TO DTO
+    // =====================================================
+
     private ServiceJobDTO convertToDTO(ServiceJob entity) {
+
         ServiceJobDTO dto = new ServiceJobDTO();
+
         dto.setId(entity.getId());
         dto.setJobNo(entity.getJobNo());
         dto.setVehicleId(entity.getVehicleId());
         dto.setCustomerId(entity.getCustomerId());
         dto.setAppointmentId(entity.getAppointmentId());
         dto.setAssignedEmployeeId(entity.getAssignedEmployeeId());
+
         if (entity.getStatus() != null) {
             dto.setStatus(entity.getStatus().name());
         }
+
         dto.setJobDate(entity.getJobDate());
-        dto.setExpectedCompletionDate(entity.getExpectedCompletionDate());
-        dto.setActualCompletionDate(entity.getActualCompletionDate());
-        dto.setComplaintDescription(entity.getComplaintDescription());
+
+        dto.setExpectedCompletionDate(
+                entity.getExpectedCompletionDate()
+        );
+
+        dto.setActualCompletionDate(
+                entity.getActualCompletionDate()
+        );
+
+        dto.setComplaintDescription(
+                entity.getComplaintDescription()
+        );
+
         dto.setNotes(entity.getNotes());
+        dto.setMileageAtService(entity.getMileageAtService());
+        dto.setCompletionNotes(entity.getCompletionNotes());
+
         return dto;
     }
 
+    // =====================================================
+    // DTO TO ENTITY
+    // =====================================================
+
     private ServiceJob convertToEntity(ServiceJobDTO dto) {
+
         ServiceJob entity = new ServiceJob();
+
         entity.setJobNo(dto.getJobNo());
         entity.setVehicleId(dto.getVehicleId());
         entity.setCustomerId(dto.getCustomerId());
-        entity.setAssignedEmployeeId(dto.getAssignedEmployeeId());
+
+        entity.setAssignedEmployeeId(
+                dto.getAssignedEmployeeId()
+        );
+
         if (dto.getStatus() != null) {
-            entity.setStatus(ServiceJob.JobStatus.valueOf(dto.getStatus()));
+
+            entity.setStatus(
+                    ServiceJob.JobStatus.valueOf(
+                            dto.getStatus()
+                    )
+            );
         }
+
         entity.setJobDate(dto.getJobDate());
-        entity.setExpectedCompletionDate(dto.getExpectedCompletionDate());
-        entity.setActualCompletionDate(dto.getActualCompletionDate());
-        entity.setComplaintDescription(dto.getComplaintDescription());
+
+        entity.setExpectedCompletionDate(
+                dto.getExpectedCompletionDate()
+        );
+
+        entity.setActualCompletionDate(
+                dto.getActualCompletionDate()
+        );
+
+        entity.setComplaintDescription(
+                dto.getComplaintDescription()
+        );
+
         entity.setNotes(dto.getNotes());
+
+        entity.setMileageAtService(
+                validateMileage(dto.getMileageAtService())
+        );
+
+        entity.setCompletionNotes(
+                validateCompletionNotes(dto.getCompletionNotes())
+        );
+
         return entity;
     }
+
+    // =====================================================
+    // CREATE JOB
+    // =====================================================
 
     @Override
     @Transactional
     public ServiceJobDTO createJob(ServiceJobDTO jobDTO) {
+
         ServiceJob job = convertToEntity(jobDTO);
+
         if (jobDTO.getAppointmentId() != null) {
-            linkApprovedAppointment(job, jobDTO.getAppointmentId());
+
+            linkApprovedAppointment(
+                    job,
+                    jobDTO.getAppointmentId()
+            );
         }
 
-        // Auto-generate Job Number (JOB-0001)
-        ServiceJob lastJob = repository.findTopByOrderByIdDesc();
-        if (lastJob != null && lastJob.getJobNo() != null && lastJob.getJobNo().startsWith("JOB-")) {
+        ServiceJob lastJob =
+                repository.findTopByOrderByIdDesc();
+
+        if (lastJob != null &&
+                lastJob.getJobNo() != null &&
+                lastJob.getJobNo().startsWith("JOB-")) {
+
             String lastJobNo = lastJob.getJobNo();
-            int nextNumber = Integer.parseInt(lastJobNo.replace("JOB-", "")) + 1;
-            job.setJobNo(String.format("JOB-%04d", nextNumber));
+
+            int nextNumber = Integer.parseInt(
+                    lastJobNo.replace("JOB-", "")
+            ) + 1;
+
+            job.setJobNo(
+                    String.format("JOB-%04d", nextNumber)
+            );
+
         } else {
+
             job.setJobNo("JOB-0001");
         }
 
         job.setStatus(ServiceJob.JobStatus.PENDING);
         job.setJobDate(LocalDateTime.now());
+        job.setActualCompletionDate(null);
 
-        ServiceJob savedEntity = repository.save(job);
-        return convertToDTO(savedEntity);
+        return convertToDTO(repository.save(job));
     }
 
-    private void linkApprovedAppointment(ServiceJob job, Long appointmentId) {
+    // =====================================================
+    // APPOINTMENT INTEGRATION
+    // =====================================================
+
+    private void linkApprovedAppointment(
+            ServiceJob job,
+            Long appointmentId) {
+
         if (appointmentId <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Valid appointment ID is required");
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Valid appointment ID is required"
+            );
         }
-        Appointment appointment = lockAppointment(appointmentId);
+
+        Appointment appointment =
+                lockAppointment(appointmentId);
+
         if (repository.existsByAppointmentId(appointmentId)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Appointment already has a Job Card");
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Appointment already has a Job Card"
+            );
         }
-        if (appointment.getStatus() != AppointmentStatus.APPROVED) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only approved appointments can be linked");
+
+        if (appointment.getStatus() !=
+                AppointmentStatus.APPROVED) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only approved appointments can be linked"
+            );
         }
+
         if (appointment.getCustomer() != null) {
-            job.setCustomerId(matchAppointmentId(job.getCustomerId(), appointment.getCustomer().getId(), "customerId"));
+
+            job.setCustomerId(
+                    matchAppointmentId(
+                            job.getCustomerId(),
+                            appointment.getCustomer().getId(),
+                            "customerId"
+                    )
+            );
         }
+
         if (appointment.getVehicle() != null) {
-            job.setVehicleId(matchAppointmentId(job.getVehicleId(), appointment.getVehicle().getId(), "vehicleId"));
+
+            job.setVehicleId(
+                    matchAppointmentId(
+                            job.getVehicleId(),
+                            appointment.getVehicle().getId(),
+                            "vehicleId"
+                    )
+            );
         }
+
         job.setAppointmentId(appointmentId);
     }
 
-    private Long matchAppointmentId(Long requestedId, Long appointmentValue, String field) {
-        if (requestedId != null && !requestedId.equals(appointmentValue)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " must match the appointment");
+    private Long matchAppointmentId(
+            Long requestedId,
+            Long appointmentValue,
+            String field) {
+
+        if (requestedId != null &&
+                !requestedId.equals(appointmentValue)) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    field + " must match the appointment"
+            );
         }
+
         return appointmentValue;
     }
 
     private Appointment lockAppointment(Long id) {
+
         return appointmentRepository.findByIdForUpdate(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Appointment not found"));
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Appointment not found"
+                        )
+                );
     }
 
+    // =====================================================
+    // GET ALL JOBS
+    // =====================================================
+
     @Override
+    @Transactional(readOnly = true)
     public List<ServiceJobDTO> getAllJobs() {
-        return repository.findAll().stream()
+
+        return repository.findAll()
+                .stream()
                 .map(this::convertToDTO)
                 .collect(Collectors.toList());
     }
 
+    // =====================================================
+    // GET JOB BY ID
+    // =====================================================
+
     @Override
+    @Transactional(readOnly = true)
     public ServiceJobDTO getJobById(Long id) {
+
         ServiceJob entity = repository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Job not found with id: " + id));
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Job Card not found"
+                        )
+                );
+
         return convertToDTO(entity);
     }
 
+    // =====================================================
+    // GET JOB BY NUMBER
+    // =====================================================
+
     @Override
+    @Transactional(readOnly = true)
     public ServiceJobDTO getJobByJobNo(String jobNo) {
+
         ServiceJob entity = repository.findByJobNo(jobNo)
-                .orElseThrow(() -> new RuntimeException("Job not found with Job No: " + jobNo));
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Job number not found"
+                        )
+                );
+
         return convertToDTO(entity);
     }
 
+    // =====================================================
+    // UPDATE JOB DETAILS
+    // =====================================================
+
     @Override
     @Transactional
-    public ServiceJobDTO updateJob(Long id, ServiceJobDTO updatedDTO) {
+    public ServiceJobDTO updateJob(
+            Long id,
+            ServiceJobDTO updatedDTO) {
+
         ServiceJob existing = repository.findByIdForUpdate(id)
-                .orElseThrow(() -> new RuntimeException("Job not found with id: " + id));
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Job Card not found"
+                        )
+                );
 
-        if (updatedDTO.getComplaintDescription() != null) existing.setComplaintDescription(updatedDTO.getComplaintDescription());
-        if (updatedDTO.getAssignedEmployeeId() != null) existing.setAssignedEmployeeId(updatedDTO.getAssignedEmployeeId());
-        if (updatedDTO.getExpectedCompletionDate() != null) existing.setExpectedCompletionDate(updatedDTO.getExpectedCompletionDate());
-        if (updatedDTO.getNotes() != null) existing.setNotes(updatedDTO.getNotes());
+        if (existing.getStatus() != ServiceJob.JobStatus.PENDING &&
+                existing.getStatus() !=
+                        ServiceJob.JobStatus.IN_PROGRESS) {
 
-        ServiceJob savedEntity = repository.save(existing);
-        return convertToDTO(savedEntity);
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "This job cannot be modified"
+            );
+        }
+
+        Integer mileage = validateMileage(
+                updatedDTO.getMileageAtService()
+        );
+
+        String completionNotes = validateCompletionNotes(
+                updatedDTO.getCompletionNotes()
+        );
+
+        if (updatedDTO.getComplaintDescription() != null) {
+
+            existing.setComplaintDescription(
+                    updatedDTO.getComplaintDescription()
+            );
+        }
+
+        if (updatedDTO.getAssignedEmployeeId() != null) {
+
+            existing.setAssignedEmployeeId(
+                    updatedDTO.getAssignedEmployeeId()
+            );
+        }
+
+        if (updatedDTO.getExpectedCompletionDate() != null) {
+
+            existing.setExpectedCompletionDate(
+                    updatedDTO.getExpectedCompletionDate()
+            );
+        }
+
+        if (updatedDTO.getNotes() != null) {
+
+            existing.setNotes(updatedDTO.getNotes());
+        }
+
+        if (mileage != null) {
+
+            existing.setMileageAtService(mileage);
+        }
+
+        if (completionNotes != null) {
+
+            existing.setCompletionNotes(completionNotes);
+        }
+
+        return convertToDTO(repository.save(existing));
     }
 
+    // =====================================================
+    // UPDATE JOB STATUS
+    // =====================================================
+
     @Override
     @Transactional
-    public ServiceJobDTO updateJobStatus(Long id, ServiceJob.JobStatus status) {
-        ServiceJob existing = repository.findByIdForUpdate(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Job Card not found"));
+    public ServiceJobDTO updateJobStatus(
+            Long id,
+            ServiceJob.JobStatus status) {
 
-        if (status == ServiceJob.JobStatus.COMPLETED && existing.getAppointmentId() != null) {
-            Long appointmentId = existing.getAppointmentId();
-            Appointment appointment = lockAppointment(appointmentId);
-            if (appointment.getStatus() != AppointmentStatus.DONE) {
-                appointmentService.completeAppointment(appointmentId, appointment.getStaffNotes());
-            } else if (existing.getStatus() == ServiceJob.JobStatus.COMPLETED) {
+        ServiceJob existing = repository.findByIdForUpdate(id)
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Job Card not found"
+                        )
+                );
+
+        Appointment appointment = null;
+
+        if (status == ServiceJob.JobStatus.COMPLETED &&
+                existing.getAppointmentId() != null) {
+
+            appointment = lockAppointment(
+                    existing.getAppointmentId()
+            );
+
+            if (appointment.getStatus() ==
+                    AppointmentStatus.DONE &&
+                    existing.getStatus() ==
+                            ServiceJob.JobStatus.COMPLETED) {
+
                 return convertToDTO(existing);
             }
         }
 
+        // Validate mileage before completing job
+        if (status == ServiceJob.JobStatus.COMPLETED ||
+                status == ServiceJob.JobStatus.CLOSED) {
+
+            existing.setMileageAtService(
+                    resolveServiceMileage(existing)
+            );
+        }
+
+        // Complete linked appointment
+        if (appointment != null &&
+                appointment.getStatus() !=
+                        AppointmentStatus.DONE) {
+
+            appointmentService.completeAppointment(
+                    existing.getAppointmentId(),
+                    appointment.getStaffNotes()
+            );
+        }
+
         existing.setStatus(status);
+
         if (status == ServiceJob.JobStatus.COMPLETED) {
-            existing.setActualCompletionDate(LocalDateTime.now());
+
+            existing.setActualCompletionDate(
+                    LocalDateTime.now()
+            );
         }
 
         ServiceJob savedEntity = repository.save(existing);
 
-        // Call Member 06 adapter after successful completion or closure
-        if (status == ServiceJob.JobStatus.COMPLETED || status == ServiceJob.JobStatus.CLOSED) {
+        // Member 06 - Service History
+        if (status == ServiceJob.JobStatus.COMPLETED ||
+                status == ServiceJob.JobStatus.CLOSED) {
+
             try {
-                JobCompletionRequest request = buildHistoryRequest(savedEntity);
-                historyAdapter.createHistoryFromJobCompletion(request);
-                log.info("Service history created for completed job {}", savedEntity.getId());
+
+                JobCompletionRequest request =
+                        buildHistoryRequest(savedEntity);
+
+                historyAdapter
+                        .createHistoryFromJobCompletion(request);
+
+                log.info(
+                        "Service history created for completed job {}",
+                        savedEntity.getId()
+                );
+
             } catch (IllegalArgumentException e) {
-                log.error("Failed to create service history for job {}: {}", savedEntity.getId(), e.getMessage());
-                // History creation failure should not rollback job completion
-                // The job status change is valid; history creation is a secondary operation
+
+                log.error(
+                        "Failed to create service history for job {}: {}",
+                        savedEntity.getId(),
+                        e.getMessage()
+                );
             }
         }
 
         return convertToDTO(savedEntity);
     }
 
-    private JobCompletionRequest buildHistoryRequest(ServiceJob job) {
-        JobCompletionRequest request = new JobCompletionRequest();
+    // =====================================================
+    // SERVICE HISTORY INTEGRATION
+    // =====================================================
+
+    private JobCompletionRequest buildHistoryRequest(
+            ServiceJob job) {
+
+        JobCompletionRequest request =
+                new JobCompletionRequest();
+
         request.setJobId(job.getId());
         request.setVehicleId(job.getVehicleId());
-        request.setServiceDate(job.getActualCompletionDate() != null
-                ? job.getActualCompletionDate().toLocalDate()
-                : LocalDate.now());
 
-        // Get odometer from vehicle's current mileage
-        Integer odometer = 0;
-        try {
-            var vehicle = vehicleService.getVehicleEntityById(job.getVehicleId());
-            if (vehicle != null && vehicle.getCurrentMileage() != null) {
-                odometer = vehicle.getCurrentMileage().intValue();
-            }
-        } catch (Exception e) {
-            log.warn("Could not retrieve vehicle mileage for job {}: {}", job.getId(), e.getMessage());
+        request.setServiceDate(
+                job.getActualCompletionDate() != null
+                        ? job.getActualCompletionDate().toLocalDate()
+                        : LocalDate.now()
+        );
+
+        // Use validated job-specific mileage
+        request.setOdometer(
+                job.getMileageAtService()
+        );
+
+        // Use actual completed work description
+        String summary = job.getCompletionNotes();
+
+        if (summary == null || summary.isBlank()) {
+
+            summary = job.getComplaintDescription() != null
+                    ? "Job completed: " +
+                    job.getComplaintDescription()
+                    : "Service completed";
         }
-        request.setOdometer(odometer);
 
-        request.setSummary("Job completed: " + (job.getComplaintDescription() != null ? job.getComplaintDescription() : "Service completed"));
-        request.setTechnicianId(job.getAssignedEmployeeId());
-        // Invoice ID would be populated if Member 05 integration exists
+        request.setSummary(summary);
+
+        request.setTechnicianId(
+                job.getAssignedEmployeeId()
+        );
+
+        // Pending Member 05 and Member 06 integration
         request.setInvoiceId(null);
-
-        // Calculate total cost from job items and parts
-        BigDecimal totalCost = BigDecimal.ZERO;
-        // This would require integration with job items/parts services
-        // For now, using zero as placeholder
-        request.setTotalCost(totalCost);
-
-        // Calculate next service date based on vehicle/service type
-        // For now, using null as placeholder - can be enhanced with business rules
+        request.setTotalCost(BigDecimal.ZERO);
         request.setNextServiceDate(null);
 
         return request;
     }
 
+    // =====================================================
+    // DELETE JOB
+    // =====================================================
+
     @Override
     @Transactional
     public void deleteJob(Long id) {
-        repository.findByIdForUpdate(id).ifPresent(job -> {
-            if (job.getAppointmentId() != null) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "An appointment-linked Job Card cannot be deleted");
-            }
-            repository.delete(job);
-        });
+
+        repository.findByIdForUpdate(id)
+                .ifPresent(job -> {
+
+                    if (job.getAppointmentId() != null) {
+
+                        throw new ResponseStatusException(
+                                HttpStatus.CONFLICT,
+                                "An appointment-linked Job Card cannot be deleted"
+                        );
+                    }
+
+                    repository.delete(job);
+                });
     }
 
-
+    // =====================================================
     // ADVANCED JOB SEARCH
+    // =====================================================
+
     @Override
     @Transactional(readOnly = true)
     public Page<ServiceJobDTO> searchJobs(
@@ -294,7 +685,6 @@ public class ServiceJobServiceImpl implements ServiceJobService {
             LocalDate toDate,
             Pageable pageable) {
 
-        // VALIDATE DATE RANGE
         if (fromDate != null &&
                 toDate != null &&
                 fromDate.isAfter(toDate)) {
@@ -302,6 +692,14 @@ public class ServiceJobServiceImpl implements ServiceJobService {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "From date cannot be after to date"
+            );
+        }
+
+        if (LocalDate.MAX.equals(toDate)) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invalid end date"
             );
         }
 
@@ -315,6 +713,7 @@ public class ServiceJobServiceImpl implements ServiceJobService {
 
         if (pageable == null ||
                 pageable.isUnpaged() ||
+                pageable.getPageSize() < 1 ||
                 pageable.getPageSize() > 100) {
 
             throw new ResponseStatusException(
@@ -326,18 +725,24 @@ public class ServiceJobServiceImpl implements ServiceJobService {
         Specification<ServiceJob> specification =
                 (root, query, criteriaBuilder) -> {
 
-                    List<Predicate> predicates = new ArrayList<>();
+                    List<Predicate> predicates =
+                            new ArrayList<>();
 
-                    // FILTER BY JOB NUMBER
+                    // Job number
                     if (jobNo != null && !jobNo.isBlank()) {
 
-                        predicates.add(criteriaBuilder.equal(
-                                criteriaBuilder.upper(root.get("jobNo")),
-                                jobNo.trim().toUpperCase(Locale.ROOT)
-                        ));
+                        predicates.add(
+                                criteriaBuilder.equal(
+                                        criteriaBuilder.upper(
+                                                root.get("jobNo")
+                                        ),
+                                        jobNo.trim()
+                                                .toUpperCase(Locale.ROOT)
+                                )
+                        );
                     }
 
-                    // FILTER BY VEHICLE NUMBER
+                    // Vehicle number
                     if (vehicleNumber != null &&
                             !vehicleNumber.isBlank()) {
 
@@ -347,48 +752,62 @@ public class ServiceJobServiceImpl implements ServiceJobService {
                         Root<Vehicle> vehicleRoot =
                                 vehicleQuery.from(Vehicle.class);
 
-                        vehicleQuery.select(vehicleRoot.get("id"));
+                        vehicleQuery.select(
+                                vehicleRoot.get("id")
+                        );
 
-                        vehicleQuery.where(criteriaBuilder.equal(
-                                criteriaBuilder.upper(
-                                        vehicleRoot.get("vehicleNumber")
-                                ),
-                                vehicleNumber.trim().toUpperCase(Locale.ROOT)
-                        ));
+                        vehicleQuery.where(
+                                criteriaBuilder.equal(
+                                        criteriaBuilder.upper(
+                                                vehicleRoot.get(
+                                                        "vehicleNumber"
+                                                )
+                                        ),
+                                        vehicleNumber.trim()
+                                                .toUpperCase(Locale.ROOT)
+                                )
+                        );
 
                         predicates.add(
-                                root.get("vehicleId").in(vehicleQuery)
+                                root.get("vehicleId")
+                                        .in(vehicleQuery)
                         );
                     }
 
-                    // FILTER BY CUSTOMER
+                    // Customer
                     if (customerId != null) {
 
-                        predicates.add(criteriaBuilder.equal(
-                                root.get("customerId"),
-                                customerId
-                        ));
+                        predicates.add(
+                                criteriaBuilder.equal(
+                                        root.get("customerId"),
+                                        customerId
+                                )
+                        );
                     }
 
-                    // FILTER BY TECHNICIAN
+                    // Technician
                     if (technicianId != null) {
 
-                        predicates.add(criteriaBuilder.equal(
-                                root.get("assignedEmployeeId"),
-                                technicianId
-                        ));
+                        predicates.add(
+                                criteriaBuilder.equal(
+                                        root.get("assignedEmployeeId"),
+                                        technicianId
+                                )
+                        );
                     }
 
-                    // FILTER BY STATUS
+                    // Status
                     if (status != null) {
 
-                        predicates.add(criteriaBuilder.equal(
-                                root.get("status"),
-                                status
-                        ));
+                        predicates.add(
+                                criteriaBuilder.equal(
+                                        root.get("status"),
+                                        status
+                                )
+                        );
                     }
 
-                    // FILTER BY START DATE
+                    // Start date
                     if (fromDate != null) {
 
                         predicates.add(
@@ -399,13 +818,15 @@ public class ServiceJobServiceImpl implements ServiceJobService {
                         );
                     }
 
-                    // FILTER BY END DATE
+                    // End date
                     if (toDate != null) {
 
-                        predicates.add(criteriaBuilder.lessThan(
-                                root.<LocalDateTime>get("jobDate"),
-                                toDate.plusDays(1).atStartOfDay()
-                        ));
+                        predicates.add(
+                                criteriaBuilder.lessThan(
+                                        root.<LocalDateTime>get("jobDate"),
+                                        toDate.plusDays(1).atStartOfDay()
+                                )
+                        );
                     }
 
                     return criteriaBuilder.and(

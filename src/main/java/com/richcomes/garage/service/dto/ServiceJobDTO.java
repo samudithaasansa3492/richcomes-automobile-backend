@@ -18,6 +18,10 @@ public class ServiceJobDTO {
     private String complaintDescription;
     private String notes;
 
+    // Job-specific mileage and completion notes
+    private Integer mileageAtService;
+    private String completionNotes;
+
     public ServiceJobDTO() {
     }
 
@@ -117,5 +121,21 @@ public class ServiceJobDTO {
 
     public void setNotes(String notes) {
         this.notes = notes;
+    }
+
+    public Integer getMileageAtService() {
+        return mileageAtService;
+    }
+
+    public void setMileageAtService(Integer mileageAtService) {
+        this.mileageAtService = mileageAtService;
+    }
+
+    public String getCompletionNotes() {
+        return completionNotes;
+    }
+
+    public void setCompletionNotes(String completionNotes) {
+        this.completionNotes = completionNotes;
     }
 }

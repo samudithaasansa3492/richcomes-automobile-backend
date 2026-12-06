@@ -24,7 +24,6 @@ public class ServiceJob {
     @Column(name = "appointment_id")
     private Long appointmentId;
 
-    // Employee Management uses UUID identifiers.
     @Column(name = "assigned_employee_id")
     private UUID assignedEmployeeId;
 
@@ -45,6 +44,14 @@ public class ServiceJob {
 
     @Column(columnDefinition = "TEXT")
     private String notes;
+
+    // Vehicle mileage at the time of service (km)
+    @Column(name = "mileage_at_service")
+    private Integer mileageAtService;
+
+    // Details of completed service work
+    @Column(name = "completion_notes", columnDefinition = "TEXT")
+    private String completionNotes;
 
     public ServiceJob() {
     }
@@ -153,5 +160,21 @@ public class ServiceJob {
 
     public void setNotes(String notes) {
         this.notes = notes;
+    }
+
+    public Integer getMileageAtService() {
+        return mileageAtService;
+    }
+
+    public void setMileageAtService(Integer mileageAtService) {
+        this.mileageAtService = mileageAtService;
+    }
+
+    public String getCompletionNotes() {
+        return completionNotes;
+    }
+
+    public void setCompletionNotes(String completionNotes) {
+        this.completionNotes = completionNotes;
     }
 }
