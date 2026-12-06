@@ -81,6 +81,22 @@ class VehicleControllerTest {
     }
 
     @Test
+    void createVehicleRejectsBlankVehicleType() throws Exception {
+        mockMvc.perform(post("/api/v1/vehicles")
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "vehicleNumber": "ABC-1234",
+                                  "customerId": 10,
+                                  "vehicleType": "   "
+                                }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(vehicleService);
+    }
+
+    @Test
     void getAllVehiclesReturnsVehicleList() throws Exception {
         when(vehicleService.getAllVehicles())
                 .thenReturn(List.of(vehicle(1L, VehicleStatus.ACTIVE)));
@@ -98,7 +114,8 @@ class VehicleControllerTest {
 
         mockMvc.perform(get("/api/v1/vehicles/1"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(1));
+                .andExpect(jsonPath("$.id").value(1))
+                .andExpect(jsonPath("$.vehicleType").value("Car"));
     }
 
     @Test

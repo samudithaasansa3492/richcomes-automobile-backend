@@ -18,11 +18,21 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 @Service
 @Transactional
 public class VehicleService {
+
+    private static final Set<String> ALLOWED_VEHICLE_TYPES = Set.of(
+            "CAR",
+            "VAN",
+            "BICYCLE",
+            "THREE_WHEELER",
+            "BUS",
+            "LORRY"
+    );
 
     private static final Pattern VEHICLE_NUMBER_PATTERN =
             Pattern.compile(
@@ -106,7 +116,9 @@ public class VehicleService {
 
         vehicle.setVehicleNumber(vehicleNumber);
         vehicle.setCustomer(customer);
-        vehicle.setVehicleType(request.getVehicleType().trim());
+        vehicle.setVehicleType(
+                validateVehicleType(request.getVehicleType())
+        );
 
         vehicle.setBrand(normalizeOptional(request.getBrand()));
         vehicle.setModel(normalizeOptional(request.getModel()));
@@ -198,16 +210,8 @@ public class VehicleService {
         }
 
         if (request.getVehicleType() != null) {
-
-            if (request.getVehicleType().isBlank()) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "Vehicle type cannot be empty"
-                );
-            }
-
             vehicle.setVehicleType(
-                    request.getVehicleType().trim()
+                    validateVehicleType(request.getVehicleType())
             );
         }
 
@@ -328,6 +332,28 @@ public class VehicleService {
                                 "Vehicle not found"
                         )
                 );
+    }
+
+    private String validateVehicleType(String vehicleType) {
+        if (vehicleType == null || vehicleType.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Vehicle type is required"
+            );
+        }
+
+        String normalizedType = vehicleType
+                .trim()
+                .toUpperCase(Locale.ROOT);
+
+        if (!ALLOWED_VEHICLE_TYPES.contains(normalizedType)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invalid vehicle type"
+            );
+        }
+
+        return normalizedType;
     }
 
     private String normalizeVehicleNumber(String value) {

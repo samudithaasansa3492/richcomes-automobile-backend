@@ -5,12 +5,16 @@ import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.customer.enums.CustomerStatus;
 import com.richcomes.garage.customer.service.CustomerService;
 import com.richcomes.garage.vehicle.dto.VehicleCreateRequest;
+import com.richcomes.garage.vehicle.dto.VehicleUpdateRequest;
 import com.richcomes.garage.vehicle.entity.Vehicle;
 import com.richcomes.garage.vehicle.enums.VehicleStatus;
 import com.richcomes.garage.vehicle.repository.VehicleRepository;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -24,6 +28,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -70,6 +75,7 @@ class VehicleCustomerStatusTest {
         assertEquals(VEHICLE_ID, response.getId());
         assertEquals(CUSTOMER_ID, response.getCustomerId());
         assertEquals("ABC-2477", response.getVehicleNumber());
+        assertEquals("CAR", response.getVehicleType());
         assertEquals(VehicleStatus.ACTIVE, response.getStatus());
 
         assertEquals(
@@ -295,6 +301,117 @@ class VehicleCustomerStatusTest {
 
         verify(vehicleRepository, never())
                 .save(any(Vehicle.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "Car, CAR",
+            "car, CAR",
+            "CAR, CAR",
+            "VAN, VAN",
+            "vAn, VAN",
+            "BICYCLE, BICYCLE",
+            "bicycle, BICYCLE",
+            "THREE_WHEELER, THREE_WHEELER",
+            "three_Wheeler, THREE_WHEELER",
+            "BUS, BUS",
+            "Bus, BUS",
+            "LORRY, LORRY",
+            "'  lOrRy  ', LORRY"
+    })
+    void shouldCreateVehicleWithCanonicalType(String inputType, String expectedType) {
+
+        VehicleCreateRequest request = validCreateRequest();
+        request.setVehicleType(inputType);
+
+        when(customerService.getCustomerEntityById(CUSTOMER_ID))
+                .thenReturn(createCustomer(CustomerStatus.ACTIVE));
+        when(vehicleRepository.save(any(Vehicle.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = vehicleService.createVehicle(request);
+
+        assertEquals(expectedType, response.getVehicleType());
+        verify(vehicleRepository).save(argThat(
+                vehicle -> expectedType.equals(vehicle.getVehicleType())));
+    }
+
+    @Test
+    void shouldRejectUnsupportedVehicleTypeOnCreate() {
+
+        VehicleCreateRequest request = validCreateRequest();
+        request.setVehicleType("TRUCK");
+
+        when(customerService.getCustomerEntityById(CUSTOMER_ID))
+                .thenReturn(createCustomer(CustomerStatus.ACTIVE));
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class, () -> vehicleService.createVehicle(request));
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        verify(vehicleRepository, never()).save(any(Vehicle.class));
+    }
+
+    @Test
+    void shouldUpdateVehicleWithCanonicalType() {
+
+        Vehicle vehicle = createVehicle(createCustomer(CustomerStatus.ACTIVE), VehicleStatus.ACTIVE);
+        VehicleUpdateRequest request = new VehicleUpdateRequest();
+        request.setVehicleType("  three_Wheeler  ");
+
+        when(vehicleRepository.findById(VEHICLE_ID)).thenReturn(Optional.of(vehicle));
+        when(vehicleRepository.save(vehicle)).thenReturn(vehicle);
+
+        var response = vehicleService.updateVehicle(VEHICLE_ID, request);
+
+        assertEquals("THREE_WHEELER", response.getVehicleType());
+        assertEquals("THREE_WHEELER", vehicle.getVehicleType());
+        verify(vehicleRepository).save(vehicle);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"TRUCK", "", "   "})
+    void shouldRejectInvalidVehicleTypeOnUpdate(String inputType) {
+
+        Vehicle vehicle = createVehicle(createCustomer(CustomerStatus.ACTIVE), VehicleStatus.ACTIVE);
+        VehicleUpdateRequest request = new VehicleUpdateRequest();
+        request.setVehicleType(inputType);
+
+        when(vehicleRepository.findById(VEHICLE_ID)).thenReturn(Optional.of(vehicle));
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class, () -> vehicleService.updateVehicle(VEHICLE_ID, request));
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        assertEquals("Car", vehicle.getVehicleType());
+        verify(vehicleRepository, never()).save(any(Vehicle.class));
+    }
+
+    @Test
+    void shouldPreserveLegacyTypeWhenUpdateOmitsType() {
+
+        Vehicle vehicle = createVehicle(createCustomer(CustomerStatus.ACTIVE), VehicleStatus.ACTIVE);
+        VehicleUpdateRequest request = new VehicleUpdateRequest();
+        request.setColour("Blue");
+
+        when(vehicleRepository.findById(VEHICLE_ID)).thenReturn(Optional.of(vehicle));
+        when(vehicleRepository.save(vehicle)).thenReturn(vehicle);
+
+        var response = vehicleService.updateVehicle(VEHICLE_ID, request);
+
+        assertEquals("Blue", response.getColour());
+        assertEquals("Car", response.getVehicleType());
+        assertEquals("Car", vehicle.getVehicleType());
+        verify(vehicleRepository).save(vehicle);
+    }
+
+    @Test
+    void shouldReadLegacyVehicleType() {
+
+        Vehicle vehicle = createVehicle(createCustomer(CustomerStatus.ACTIVE), VehicleStatus.ACTIVE);
+        when(vehicleRepository.findById(VEHICLE_ID)).thenReturn(Optional.of(vehicle));
+
+        assertEquals("Car", vehicleService.getVehicleById(VEHICLE_ID).getVehicleType());
     }
 
     private VehicleCreateRequest validCreateRequest() {
