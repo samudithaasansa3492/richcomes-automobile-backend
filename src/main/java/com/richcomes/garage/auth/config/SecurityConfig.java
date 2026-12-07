@@ -129,7 +129,9 @@ public class SecurityConfig {
 
                         // Garage business data: permission checks remain method-scoped
                         // and default-deny for unimplemented or future write endpoints.
-                        .requestMatchers(HttpMethod.GET, "/api/v1/vehicles", "/api/v1/vehicles/**")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/vehicles", "/api/v1/vehicles/{id:[0-9]+}",
+                                "/api/v1/vehicles/number/{vehicleNumber}",
+                                "/api/v1/vehicles/customer/{customerId:[0-9]+}")
                         .hasAuthority("vehicle:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/vehicles")
                         .hasAuthority("vehicle:create")

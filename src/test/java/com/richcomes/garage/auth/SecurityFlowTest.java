@@ -25,9 +25,11 @@ import com.richcomes.garage.customer.service.CustomerService;
 import com.richcomes.garage.employee.entity.Employee;
 import com.richcomes.garage.history.service.ServiceHistoryService;
 import com.richcomes.garage.vehicle.controller.CustomerVehicleController;
+import com.richcomes.garage.vehicle.controller.VehicleController;
 import com.richcomes.garage.vehicle.entity.Vehicle;
 import com.richcomes.garage.vehicle.repository.VehicleRepository;
 import com.richcomes.garage.vehicle.service.CustomerVehicleService;
+import com.richcomes.garage.vehicle.service.VehicleService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -1276,6 +1278,8 @@ class SecurityFlowTest {
 
     @Test
     void cashierGetsOnlyIndividuallyDelegatedVehiclePermissionsAndRevocationIsImmediate() throws Exception {
+        prepareStaffVehicleFixture();
+        when(vehicles.save(any(Vehicle.class))).thenAnswer(call -> call.getArgument(0));
         var read = new Permission("vehicle:read", "Read vehicles");
         var update = new Permission("vehicle:update", "Update vehicles");
         // An accidental CASHIER-wide role grant cannot grant all cashiers access.
@@ -1285,17 +1289,133 @@ class SecurityFlowTest {
 
         account.grantDirectPermission(read);
         mvc.perform(get("/api/v1/vehicles").header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.ok").value(true));
-        mvc.perform(put("/api/v1/vehicles/7").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].customerId").value(9));
+        mvc.perform(updateVehicleRequest().header("Authorization", "Bearer " + token))
                 .andExpect(status().isForbidden());
         account.grantDirectPermission(update);
-        mvc.perform(put("/api/v1/vehicles/7").header("Authorization", "Bearer " + token))
+        mvc.perform(updateVehicleRequest().header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
         account.revokeDirectPermission(read);
         mvc.perform(get("/api/v1/vehicles").header("Authorization", "Bearer " + token))
                 .andExpect(status().isForbidden());
-        mvc.perform(put("/api/v1/vehicles/7").header("Authorization", "Bearer " + token))
+        mvc.perform(updateVehicleRequest().header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
+    }
+
+    private static final List<String> STAFF_VEHICLE_GET_PATHS = List.of(
+            "/api/v1/vehicles",
+            "/api/v1/vehicles/7",
+            "/api/v1/vehicles/number/QA-1001",
+            "/api/v1/vehicles/customer/9");
+
+    @Test
+    void staffVehicleGetRoutesRequireVehicleRead() throws Exception {
+        String bearer = "Bearer " + token;
+        String customerBearer = vehicleListBearer(vehicleListCustomer(71L, 9L));
+        var read = new Permission("vehicle:read", "Read vehicles");
+        role.grantPermission(read);
+
+        for (String path : STAFF_VEHICLE_GET_PATHS) {
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        }
+        assertStaffVehicleGetStatus(customerBearer, 403);
+        assertStaffVehicleGetStatus(bearer, 403);
+        verifyNoInteractions(vehicles, customerService);
+
+        prepareStaffVehicleFixture();
+        account.grantDirectPermission(read);
+        assertStaffVehicleGetStatus(bearer, 200);
+        account.revokeDirectPermission(read);
+        assertStaffVehicleGetStatus(bearer, 403);
+
+        assignOwnerPermission("vehicle:read", "Read vehicles");
+        assertStaffVehicleGetStatus(bearer, 200);
+    }
+
+    @Test
+    void technicalAdminCannotAccessStaffVehicleGetRoutes() throws Exception {
+        var admin = new Role("ADMIN", "Technical support");
+        admin.grantPermission(new Permission("vehicle:read", "Accidental vehicle grant"));
+        String bearer = registerSyntheticBearer(
+                UserAccount.technical("synthetic.vehicle.admin", "synthetic-hash", admin), 72L);
+
+        for (String path : STAFF_VEHICLE_GET_PATHS) {
+            mvc.perform(get(path).header("Authorization", bearer))
+                    .andExpect(status().isForbidden())
+                    .andExpect(result -> assertNull(result.getHandler()));
+        }
+        verifyNoInteractions(vehicles, customerService);
+    }
+
+    @Test
+    void cashierVehicleAndAppointmentReadPermissionsAreIndependent() throws Exception {
+        var vehicleRead = new Permission("vehicle:read", "Read vehicles");
+        var appointmentRead = new Permission("appointment:read", "Read appointments");
+        String bearer = "Bearer " + token;
+
+        account.grantDirectPermission(vehicleRead);
+        when(vehicles.findAll()).thenReturn(List.of());
+        mvc.perform(get("/api/v1/vehicles").header("Authorization", bearer))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/appointments").header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(appointmentService);
+
+        account.grantDirectPermission(appointmentRead);
+        account.revokeDirectPermission(vehicleRead);
+        when(appointmentService.getAllAppointments()).thenReturn(List.of());
+        mvc.perform(get("/api/v1/appointments").header("Authorization", bearer))
+                .andExpect(status().isOk());
+        clearInvocations(vehicles);
+        assertStaffVehicleGetStatus(bearer, 403);
+        verifyNoInteractions(vehicles, customerService);
+    }
+
+    @Test
+    void staffVehicleGetRejectsNonnumericIdsAndUnknownPathsButValidatesZero() throws Exception {
+        account.grantDirectPermission(new Permission("vehicle:read", "Read vehicles"));
+        String bearer = "Bearer " + token;
+        for (String path : List.of("/api/v1/vehicles/not-a-number",
+                "/api/v1/vehicles/customer/not-a-number", "/api/v1/vehicles/7/future-sensitive",
+                "/api/v1/vehicles/customer/9/future-sensitive")) {
+            mvc.perform(get(path).header("Authorization", bearer))
+                    .andExpect(status().isForbidden())
+                    .andExpect(result -> assertNull(result.getHandler()));
+        }
+        for (String path : List.of("/api/v1/vehicles/0", "/api/v1/vehicles/customer/0")) {
+            mvc.perform(get(path).header("Authorization", bearer))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(handler().handlerType(VehicleController.class));
+        }
+        verifyNoInteractions(vehicles, customerService);
+    }
+
+    private void assertStaffVehicleGetStatus(String bearer, int expected) throws Exception {
+        for (String path : STAFF_VEHICLE_GET_PATHS) {
+            mvc.perform(get(path).header("Authorization", bearer))
+                    .andExpect(status().is(expected));
+        }
+    }
+
+    private MockHttpServletRequestBuilder updateVehicleRequest() {
+        return put("/api/v1/vehicles/7").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"colour\":\"Blue\"}");
+    }
+
+    private void prepareStaffVehicleFixture() {
+        var customer = new Customer();
+        ReflectionTestUtils.setField(customer, "id", 9L);
+        customer.setStatus(CustomerStatus.ACTIVE);
+        var vehicle = new Vehicle();
+        ReflectionTestUtils.setField(vehicle, "id", 7L);
+        vehicle.setCustomer(customer);
+        vehicle.setVehicleNumber("QA-1001");
+        vehicle.setVehicleType("Car");
+        when(customerService.getCustomerEntityById(9L)).thenReturn(customer);
+        when(vehicles.findAll()).thenReturn(List.of(vehicle));
+        when(vehicles.findById(7L)).thenReturn(Optional.of(vehicle));
+        when(vehicles.findByVehicleNumber("QA-1001")).thenReturn(Optional.of(vehicle));
+        when(vehicles.findByCustomer_Id(9L)).thenReturn(List.of(vehicle));
     }
 
     @Test
@@ -1366,8 +1486,6 @@ class SecurityFlowTest {
 
     @RestController
     static class BusinessProbe {
-        @GetMapping("/api/v1/vehicles") Map<String, Boolean> vehicles() { return Map.of("ok", true); }
-        @PutMapping("/api/v1/vehicles/{id}") Map<String, Boolean> updateVehicle() { return Map.of("ok", true); }
         @GetMapping("/api/v1/audit-logs") Map<String, Boolean> audit() { return Map.of("ok", true); }
     }
 
@@ -1382,7 +1500,7 @@ class SecurityFlowTest {
             com.richcomes.garage.auth.controller.CustomerMeController.class,
             com.richcomes.garage.auth.controller.CashierPermissionController.class,
             BusinessProbe.class, CustomerController.class, CustomerVehicleController.class, CustomerVehicleService.class,
-            AppointmentController.class, CustomerAppointmentController.class})
+            VehicleController.class, AppointmentController.class, CustomerAppointmentController.class})
     static class TestConfig {
         @Bean com.richcomes.garage.auth.recovery.RecoveryService recoveryService() {
             return mock(com.richcomes.garage.auth.recovery.RecoveryService.class);
@@ -1399,6 +1517,9 @@ class SecurityFlowTest {
         }
         @Bean UserAccountRepository accounts() { return mock(UserAccountRepository.class); }
         @Bean VehicleRepository vehicles() { return mock(VehicleRepository.class); }
+        @Bean VehicleService vehicleService(VehicleRepository vehicles, CustomerService customers) {
+            return new VehicleService(vehicles, customers);
+        }
         @Bean ServiceHistoryService serviceHistoryService() { return mock(ServiceHistoryService.class); }
         @Bean CustomerService customerService() { return mock(CustomerService.class); }
         @Bean AppointmentService appointmentService() { return mock(AppointmentService.class); }
