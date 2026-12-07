@@ -1,5 +1,10 @@
 package com.richcomes.garage.auth;
 
+import com.richcomes.garage.appointment.controller.AppointmentController;
+import com.richcomes.garage.appointment.controller.CustomerAppointmentController;
+import com.richcomes.garage.appointment.dto.AppointmentResponse;
+import com.richcomes.garage.appointment.enums.AppointmentStatus;
+import com.richcomes.garage.appointment.service.AppointmentService;
 import com.richcomes.garage.auth.config.JwtConfig;
 import com.richcomes.garage.auth.config.JwtSettings;
 import com.richcomes.garage.auth.config.SecurityConfig;
@@ -13,7 +18,16 @@ import com.richcomes.garage.auth.security.AccountJwtAuthenticationConverter;
 import com.richcomes.garage.auth.security.SecurityErrorHandlers;
 import com.richcomes.garage.auth.service.AccessTokenService;
 import com.richcomes.garage.auth.service.AuthenticationService;
+import com.richcomes.garage.customer.controller.CustomerController;
+import com.richcomes.garage.customer.entity.Customer;
+import com.richcomes.garage.customer.enums.CustomerStatus;
+import com.richcomes.garage.customer.service.CustomerService;
 import com.richcomes.garage.employee.entity.Employee;
+import com.richcomes.garage.history.service.ServiceHistoryService;
+import com.richcomes.garage.vehicle.controller.CustomerVehicleController;
+import com.richcomes.garage.vehicle.entity.Vehicle;
+import com.richcomes.garage.vehicle.repository.VehicleRepository;
+import com.richcomes.garage.vehicle.service.CustomerVehicleService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,8 +41,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.context.WebApplicationContext;
@@ -37,9 +53,11 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import java.security.KeyPair;
 import java.time.Clock;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.*;
@@ -62,17 +80,22 @@ class SecurityFlowTest {
     @Autowired private com.richcomes.garage.auth.service.CustomerRegistrationDelegationService customerDelegations;
     @Autowired private com.richcomes.garage.auth.service.CashierPermissionService cashierPermissions;
     @Autowired private com.richcomes.garage.customer.repository.CustomerRepository customerRepository;
+    @Autowired private VehicleRepository vehicles;
+    @Autowired private CustomerService customerService;
+    @Autowired private AppointmentService appointmentService;
     private MockMvc mvc;
     private UserAccount account;
     private Employee employee;
     private Role role;
     private String token;
+    private static final String NOT_COMPLETED_REASON = "Customer did not arrive";
     private static final String PASSWORD = "correct horse battery staple";
     private static final String LOGIN_JSON = "{\"username\":\"cashier.one\",\"password\":\"" + PASSWORD + "\"}";
 
     @BeforeEach
     void setUp() {
-        reset(accounts, accountService, recovery, customerAccountService, customerDelegations, customerRepository, cashierPermissions);
+        reset(accounts, accountService, recovery, customerAccountService, customerDelegations,
+                customerRepository, cashierPermissions, vehicles, customerService, appointmentService);
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
         employee = new Employee();
         ReflectionTestUtils.setField(employee, "id", UUID.fromString("00000000-0000-0000-0000-000000000001"));
@@ -280,158 +303,6 @@ class SecurityFlowTest {
     }
 
     @Test
-    void ownerBillingReadAndCalculationRequireSeparateCurrentPermissions() throws Exception {
-        var ownerRole = new Role("OWNER", "Business owner");
-        account.assignRole(ownerRole);
-        mvc.perform(get("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
-                .andExpect(status().isForbidden());
-        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
-                .andExpect(status().isForbidden());
-
-        ownerRole.grantPermission(new Permission("billing:read", "Read invoices"));
-        mvc.perform(get("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.ok").value(true));
-        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
-                .andExpect(status().isForbidden());
-
-        ownerRole.grantPermission(new Permission("billing:calculate", "Calculate invoice"));
-        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.ok").value(true));
-        mvc.perform(post("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
-                .andExpect(status().isForbidden());
-        mvc.perform(delete("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void cashierBillingCalculationRequiresIndividualGrantAndRevocationIsImmediate() throws Exception {
-        var calculation = new Permission("billing:calculate", "Calculate invoice");
-        var read = new Permission("billing:read", "Read invoices");
-        role.grantPermission(calculation);
-        role.grantPermission(read);
-        account.grantDirectPermission(read);
-        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
-                .andExpect(status().isForbidden());
-        account.grantDirectPermission(calculation);
-        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk());
-        mvc.perform(get("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
-                .andExpect(status().isForbidden());
-        mvc.perform(post("/api/v1/billing/invoices/7/payments").header("Authorization", "Bearer " + token))
-                .andExpect(status().isForbidden());
-        account.revokeDirectPermission(calculation);
-        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    void technicalAdminCannotUseBillingEvenWithAccidentalBillingGrants() throws Exception {
-        var admin = new Role("ADMIN", "Technical support");
-        for (String code : java.util.Set.of("billing:read", "billing:calculate", "billing:create",
-                "billing:issue", "billing:cancel", "payment:create", "payment:read")) {
-            admin.grantPermission(new Permission(code, "Accidental business grant"));
-        }
-        var developer = UserAccount.technical("developer.one", passwords.encode(PASSWORD), admin);
-        developer.enable();
-        ReflectionTestUtils.setField(developer, "id", 42L);
-        when(accounts.findOneById(42L)).thenReturn(Optional.of(developer));
-        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk());
-        for (var request : java.util.List.of(
-                get("/api/v1/billing/invoices/7"), post("/api/v1/billing/calculate"),
-                get("/api/v1/billing/invoices"), post("/api/v1/billing/invoices/drafts"),
-                post("/api/v1/billing/invoices/7/issue"), post("/api/v1/billing/invoices/7/cancel"),
-                post("/api/v1/billing/invoices/7/payments"), get("/api/v1/billing/invoices/7/payments"),
-                get("/api/v1/billing/invoices/7/payments/summary"))) {
-            mvc.perform(request.header("Authorization", "Bearer " + token))
-                    .andExpect(status().isForbidden());
-        }
-    }
-
-    @Test
-    void member06ReadRoutesAreExplicitlyAllowedButFutureRoutesFailClosed() throws Exception {
-        var ownerRole = new Role("OWNER", "Business owner");
-        for (String code : java.util.Set.of("history:read", "reminder:read", "notification:read", "audit:read")) {
-            ownerRole.grantPermission(new Permission(code, "Reviewed read authority"));
-        }
-        account.assignRole(ownerRole);
-        for (String path : java.util.List.of(
-                "/api/v1/history", "/api/v1/history/7", "/api/v1/history/test",
-                "/api/v1/history/vehicle/7", "/api/v1/history/job/7",
-                "/api/v1/history/technician/00000000-0000-0000-0000-000000000001",
-                "/api/v1/reminders", "/api/v1/reminders/7", "/api/v1/reminders/due",
-                "/api/v1/reminders/vehicle/7", "/api/v1/reminders/customer/7",
-                "/api/v1/notifications", "/api/v1/notifications/7", "/api/v1/notifications/test",
-                "/api/v1/notifications/customer/7", "/api/v1/notifications/vehicle/7",
-                "/api/v1/audit-logs", "/api/v1/audit-logs/7",
-                "/api/v1/audit-logs/entity/VEHICLE/7", "/api/v1/audit-logs/date-range",
-                "/api/v1/audit-logs/actor/7", "/api/v1/audit-logs/action/CREATE")) {
-            mvc.perform(get(path).header("Authorization", "Bearer " + token))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.ok").value(true));
-            mvc.perform(get(path)).andExpect(status().isUnauthorized());
-        }
-        for (String module : java.util.List.of("history", "reminders", "notifications", "audit-logs")) {
-            for (String suffix : java.util.List.of("/future-sensitive", "/7/future-sensitive")) {
-                mvc.perform(get("/api/v1/" + module + suffix).header("Authorization", "Bearer " + token))
-                        .andExpect(status().isForbidden());
-            }
-        }
-        mvc.perform(get("/api/v1/history/technician/future-sensitive")
-                .header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
-    }
-
-    @Test
-    void delegatedHistoryReadDoesNotGrantOtherMember06ReadRoutes() throws Exception {
-        for (String code : java.util.Set.of("history:read", "reminder:read", "notification:read", "audit:read")) {
-            role.grantPermission(new Permission(code, "Accidental shared grant"));
-            account.grantDirectPermission(new Permission(code, "Synthetic direct grant"));
-        }
-        mvc.perform(get("/api/v1/history/vehicle/7").header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk());
-        for (String path : java.util.List.of("/api/v1/history/future-sensitive",
-                "/api/v1/history/7/future-sensitive", "/api/v1/reminders/7",
-                "/api/v1/notifications/7", "/api/v1/audit-logs/7")) {
-            mvc.perform(get(path).header("Authorization", "Bearer " + token))
-                    .andExpect(status().isForbidden());
-        }
-    }
-
-    @Test
-    void pendingIntegrationRoutesRemainDeniedEvenWithOwnerPermissionGrants() throws Exception {
-        var ownerRole = new Role("OWNER", "Business owner");
-        for (String code : java.util.Set.of(
-                "billing:read", "billing:calculate", "billing:create", "billing:issue",
-                "billing:cancel", "payment:create", "payment:read", "payment:reverse",
-                "ledger:read", "ledger:adjust", "ledger:reverse",
-                "notification:read", "notification:send", "history:read")) {
-            ownerRole.grantPermission(new Permission(code, "Synthetic integration grant"));
-        }
-        account.assignRole(ownerRole);
-        // Exercise real signed-JWT conversion and the actual security filter chain.
-        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk());
-        for (var request : java.util.List.of(
-                get("/api/v1/billing/invoices"),
-                post("/api/v1/billing/invoices/drafts"),
-                post("/api/v1/billing/invoices/7/issue"),
-                post("/api/v1/billing/invoices/7/cancel"),
-                post("/api/v1/billing/invoices/7/payments"),
-                get("/api/v1/billing/invoices/7/payments"),
-                get("/api/v1/billing/invoices/7/payments/summary"),
-                get("/api/customer/vehicles/7/history"),
-                post("/api/v1/notifications/callback/7"))) {
-            mvc.perform(request.header("Authorization", "Bearer " + token))
-                    .andExpect(status().isForbidden());
-        }
-        // A provider callback is not a public endpoint until its authentication
-        // and replay policy are approved. No provider calls occur in this test.
-        mvc.perform(post("/api/v1/notifications/callback/7")
-                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .param("MessageSid", "synthetic"))
-                .andExpect(status().isUnauthorized());
-    }
-
-    @Test
     void tokenPermissionClaimsCannotOverrideDatabasePermissions() throws Exception {
         var claims = org.springframework.security.oauth2.jwt.JwtClaimsSet.builder()
                 .issuer(settings.issuer()).audience(java.util.List.of(settings.audience()))
@@ -467,9 +338,8 @@ class SecurityFlowTest {
 
     @Test
     void expiredTokenReturns401() throws Exception {
-        var past = Clock.fixed(JwtTokenTest.NOW.minusSeconds(901), ZoneOffset.UTC);
-        String expired = new AccessTokenService(encoder, settings, past).issue(42L).accessToken();
-        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + expired)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/auth/me").header("Authorization", expiredBearer(account)))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -645,6 +515,396 @@ class SecurityFlowTest {
         customer.setStatus(com.richcomes.garage.customer.enums.CustomerStatus.SUSPENDED);
         mvc.perform(get("/api/customer/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void customerVehicleListUsesAuthenticatedCustomerIdAndReturnsOnlyPublicFields() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        var vehicle = new Vehicle();
+        ReflectionTestUtils.setField(vehicle, "id", 22L);
+        vehicle.setVehicleNumber("QA-1001");
+        vehicle.setVehicleType("Car");
+        vehicle.setBrand("Test Brand");
+        vehicle.setModel("Test Model");
+        vehicle.setColour("Blue");
+        vehicle.setEngineNumber("synthetic-internal-engine");
+        vehicle.setChassisNumber("synthetic-internal-chassis");
+        vehicle.setTagNumber("synthetic-internal-tag");
+        when(vehicles.findByCustomer_Id(9L)).thenReturn(List.of(vehicle));
+
+        mvc.perform(get("/api/customer/vehicles").param("customerId", "99")
+                        .header("X-Customer-Id", "99").header("Authorization", vehicleListBearer(customer)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().json("""
+                        [{
+                          "id": 22, "vehicleNumber": "QA-1001", "vehicleType": "Car",
+                          "brand": "Test Brand", "model": "Test Model", "colour": "Blue", "status": "ACTIVE"
+                        }]
+                        """, JsonCompareMode.STRICT));
+        verify(vehicles).findByCustomer_Id(9L);
+        verifyNoMoreInteractions(vehicles);
+    }
+
+    @Test
+    void customerVehicleListReturnsAnEmptyArray() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        when(vehicles.findByCustomer_Id(9L)).thenReturn(List.of());
+
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", vehicleListBearer(customer)))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]", JsonCompareMode.STRICT));
+        verify(vehicles).findByCustomer_Id(9L);
+    }
+
+    @Test
+    void customerVehicleListRequiresAValidBearer() throws Exception {
+        mvc.perform(get("/api/customer/vehicles")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", "Bearer invalid-token"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void customerVehicleListDeniesCashierOwnerAndTechnicalAdmin() throws Exception {
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        var owner = new Role("OWNER", "Owner");
+        owner.grantPermission(new Permission("customer:self", "Invalid staff grant"));
+        account.removeRole(role);
+        account.assignRole(owner);
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        var admin = UserAccount.technical("synthetic.technical", "synthetic-hash", new Role("ADMIN", "Technical"));
+        ReflectionTestUtils.setField(admin, "id", 72L);
+        admin.enable();
+        when(accounts.findOneById(72L)).thenReturn(Optional.of(admin));
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", vehicleListBearer(admin)))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void customerVehicleListRejectsSuspendedCustomerWithExistingBearer() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        String bearer = vehicleListBearer(customer);
+        customer.getCustomer().setStatus(CustomerStatus.SUSPENDED);
+
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", bearer))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void customerVehicleListRejectsDisabledAccountWithExistingBearer() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        String bearer = vehicleListBearer(customer);
+        customer.disable();
+
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", bearer))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void customerVehicleListRejectsRevokedBearer() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        String bearer = vehicleListBearer(customer);
+        customer.revokeTokens();
+
+        mvc.perform(get("/api/customer/vehicles").header("Authorization", bearer))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void approvedCustomerReadsLeaveAdjacentRoutesAndMethodsDenied() throws Exception {
+        String bearer = vehicleListBearer(vehicleListCustomer(71L, 9L));
+        for (String path : List.of("/api/customer/vehicles/22/history", "/api/v1/vehicles", "/api/v1/appointments")) {
+            mvc.perform(get(path).header("Authorization", bearer)).andExpect(status().isForbidden());
+        }
+        mvc.perform(post("/api/customer/vehicles").header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/api/customer/vehicles/22").header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void customerDetailAndAppointmentReadsRequireEligibleCustomerIdentity() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        String revokedBearer = vehicleListBearer(customer);
+        customer.revokeTokens();
+        var suspendedCustomer = vehicleListCustomer(74L, 10L);
+        String suspendedBearer = vehicleListBearer(suspendedCustomer);
+        suspendedCustomer.getCustomer().setStatus(CustomerStatus.SUSPENDED);
+
+        var owner = new UserAccount(employee, "synthetic.owner", "synthetic-hash");
+        var ownerRole = new Role("OWNER", "Owner");
+        ownerRole.grantPermission(new Permission("customer:self", "Invalid staff grant"));
+        owner.assignRole(ownerRole);
+        String ownerBearer = registerSyntheticBearer(owner, 73L);
+        String adminBearer = registerSyntheticBearer(
+                UserAccount.technical("synthetic.technical", "synthetic-hash", new Role("ADMIN", "Technical")), 72L);
+
+        for (String path : List.of("/api/customer/vehicles/22", "/api/customer/appointments")) {
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+            mvc.perform(get(path).header("Authorization", "Bearer invalid"))
+                    .andExpect(status().isUnauthorized());
+            for (String ineligible : List.of(revokedBearer, suspendedBearer)) {
+                mvc.perform(get(path).header("Authorization", ineligible)).andExpect(status().isUnauthorized());
+            }
+            for (String nonCustomer : List.of("Bearer " + token, ownerBearer, adminBearer)) {
+                mvc.perform(get(path).header("Authorization", nonCustomer)).andExpect(status().isForbidden());
+            }
+        }
+        verifyNoInteractions(vehicles);
+    }
+
+    @Test
+    void customerVehicleDetailReturnsOnlyApprovedFieldsAndKeepsNotFoundUniform() throws Exception {
+        String bearer = vehicleListBearer(vehicleListCustomer(71L, 9L));
+        var vehicle = new Vehicle();
+        ReflectionTestUtils.setField(vehicle, "id", 22L);
+        vehicle.setVehicleNumber("QA-1001");
+        vehicle.setVehicleType("Car");
+        vehicle.setBrand("Test Brand");
+        vehicle.setModel("Test Model");
+        vehicle.setColour("Blue");
+        vehicle.setEngineNumber("synthetic-internal-engine");
+        when(vehicles.findByIdAndCustomer_Id(22L, 9L)).thenReturn(Optional.of(vehicle));
+
+        mvc.perform(get("/api/customer/vehicles/22").header("Authorization", bearer).param("customerId", "99"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().json("""
+                        {"id": 22, "vehicleNumber": "QA-1001", "vehicleType": "Car",
+                         "brand": "Test Brand", "model": "Test Model", "colour": "Blue", "status": "ACTIVE"}
+                        """, JsonCompareMode.STRICT));
+        String rejected = mvc.perform(get("/api/customer/vehicles/23").header("Authorization", bearer))
+                .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+        mvc.perform(get("/api/customer/vehicles/24").header("Authorization", bearer))
+                .andExpect(status().isNotFound()).andExpect(content().string(rejected));
+        verify(vehicles).findByIdAndCustomer_Id(22L, 9L);
+        verify(vehicles).findByIdAndCustomer_Id(23L, 9L);
+        verify(vehicles).findByIdAndCustomer_Id(24L, 9L);
+        verifyNoMoreInteractions(vehicles);
+    }
+
+    @Test
+    void expiredJwtReturns401OnCustomerReadsAndStaffCustomerMutations() throws Exception {
+        String expiredCustomerBearer = expiredBearer(vehicleListCustomer(71L, 9L));
+        for (String path : List.of("/api/customer/vehicles", "/api/customer/vehicles/22", "/api/customer/appointments")) {
+            mvc.perform(get(path).header("Authorization", expiredCustomerBearer)).andExpect(status().isUnauthorized());
+        }
+
+        assignOwnerPermission("customer:manage", "Manage customers");
+        String expiredOwnerBearer = expiredBearer(account);
+        for (var request : customerMutationRequests()) {
+            mvc.perform(request.get().header("Authorization", expiredOwnerBearer)).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(vehicles, appointmentService, customerService);
+    }
+
+    @Test
+    void disabledCustomerAccountReturns401OnAppointmentListAndVehicleDetail() throws Exception {
+        var customer = vehicleListCustomer(71L, 9L);
+        String bearer = vehicleListBearer(customer);
+        customer.disable();
+
+        for (String path : List.of("/api/customer/appointments", "/api/customer/vehicles/22")) {
+            mvc.perform(get(path).header("Authorization", bearer)).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(appointmentService, vehicles);
+    }
+
+    @Test
+    void customerRecordMutationsRejectUnauthorizedIdentitiesBeforeCallingService() throws Exception {
+        account.grantDirectPermission(new Permission("customer:manage", "Legacy staff grant"));
+        String customerBearer = vehicleListBearer(vehicleListCustomer(71L, 9L));
+        String adminBearer = registerSyntheticBearer(
+                UserAccount.technical("synthetic.technical", "synthetic-hash", new Role("ADMIN", "Technical")), 72L);
+
+        for (var request : customerMutationRequests()) {
+            mvc.perform(request.get()).andExpect(status().isUnauthorized());
+            mvc.perform(request.get().header("Authorization", "Bearer invalid")).andExpect(status().isUnauthorized());
+            for (String denied : List.of("Bearer " + token, customerBearer, adminBearer)) {
+                mvc.perform(request.get().header("Authorization", denied)).andExpect(status().isForbidden());
+            }
+        }
+        verifyNoInteractions(customerService);
+    }
+
+    @Test
+    void ownerWithCustomerManageCanReachExistingCustomerRecordMutations() throws Exception {
+        assignOwnerPermission("customer:manage", "Manage customers");
+
+        for (var request : customerMutationRequests()) {
+            mvc.perform(request.get().header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        }
+        verify(customerService).updateCustomer(eq(9L), any(), argThat(actor -> actor.accountId().equals(42L)));
+        verify(customerService).suspendCustomer(
+                eq(9L),
+                argThat(actor ->
+                        actor != null &&
+                                Long.valueOf(42L).equals(actor.accountId()) &&
+                                actor.roles().contains("OWNER") &&
+                                actor.permissions().contains("customer:manage")
+                )
+        );
+        verify(customerService).activateCustomer(
+                eq(9L),
+                argThat(actor ->
+                        actor != null
+                                && Long.valueOf(42L).equals(actor.accountId())
+                                && actor.roles().contains("OWNER")
+                                && actor.permissions().contains("customer:manage")
+                )
+        );
+    }
+
+    @Test
+    void ownerWithoutCustomerManageReturns403OnCustomerMutations() throws Exception {
+        assignOwnerPermission("customer:read", "Read customers");
+
+        for (var request : customerMutationRequests()) {
+            mvc.perform(request.get().header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(customerService);
+    }
+
+    @Test
+    void ownerWithAppointmentReadCanListStaffAppointments() throws Exception {
+        assignOwnerPermission("appointment:read", "Read appointments");
+        var appointment = new AppointmentResponse();
+        appointment.setId(105L);
+        when(appointmentService.getAllAppointments()).thenReturn(List.of(appointment));
+
+        mvc.perform(get("/api/v1/appointments").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(105));
+        verify(appointmentService).getAllAppointments();
+    }
+
+    @Test
+    void ownerWithAppointmentManageCanMarkAppointmentNotCompleted() throws Exception {
+        assignOwnerPermission("appointment:manage", "Manage appointments");
+
+        assertCanMarkAppointmentNotCompleted("Bearer " + token);
+    }
+
+    @Test
+    void cashierNeedsDirectAppointmentManageGrantToMarkAppointmentNotCompleted() throws Exception {
+        var permission = new Permission("appointment:manage", "Manage appointments");
+        role.grantPermission(permission);
+        String bearer = "Bearer " + token;
+
+        mvc.perform(markAppointmentNotCompletedRequest().header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(appointmentService);
+
+        account.grantDirectPermission(permission);
+
+        assertCanMarkAppointmentNotCompleted(bearer);
+    }
+
+    @Test
+    void customerCannotMarkAppointmentNotCompleted() throws Exception {
+        String bearer = vehicleListBearer(vehicleListCustomer(71L, 9L));
+
+        mvc.perform(markAppointmentNotCompletedRequest().header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void technicalAdminCannotMarkAppointmentNotCompleted() throws Exception {
+        var admin = new Role("ADMIN", "Technical support");
+        admin.grantPermission(new Permission("appointment:manage", "Accidental role grant"));
+        String bearer = registerSyntheticBearer(
+                UserAccount.technical("synthetic.technical", "synthetic-hash", admin), 72L);
+
+        mvc.perform(markAppointmentNotCompletedRequest().header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void unauthenticatedUserCannotMarkAppointmentNotCompleted() throws Exception {
+        mvc.perform(markAppointmentNotCompletedRequest()).andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(appointmentService);
+    }
+
+    private void assertCanMarkAppointmentNotCompleted(String bearer) throws Exception {
+        var appointment = new AppointmentResponse();
+        appointment.setStatus(AppointmentStatus.NOT_COMPLETED);
+        when(appointmentService.markNotCompleted(105L, NOT_COMPLETED_REASON, null, 42L)).thenReturn(appointment);
+
+        mvc.perform(markAppointmentNotCompletedRequest().header("Authorization", bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("NOT_COMPLETED"));
+
+        verify(appointmentService).markNotCompleted(105L, NOT_COMPLETED_REASON, null, 42L);
+    }
+
+    private MockHttpServletRequestBuilder markAppointmentNotCompletedRequest() {
+        return patch("/api/v1/appointments/{id}/not-completed", 105L)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"" + NOT_COMPLETED_REASON + "\"}");
+    }
+
+    private String expiredBearer(UserAccount identity) {
+        var past = Clock.fixed(JwtTokenTest.NOW.minus(JwtSettings.ACCESS_TOKEN_LIFETIME).minusSeconds(1), ZoneOffset.UTC);
+        var expiredTokens = new AccessTokenService(encoder, settings, past);
+        return "Bearer " + expiredTokens.issue(identity.getId(), identity.getCredentialVersion()).accessToken();
+    }
+
+    private void assignOwnerPermission(String code, String description) {
+        account.removeRole(role);
+        var owner = new Role("OWNER", "Owner");
+        owner.grantPermission(new Permission(code, description));
+        account.assignRole(owner);
+    }
+
+    private List<Supplier<MockHttpServletRequestBuilder>> customerMutationRequests() {
+        return List.of(this::customerUpdateRequest,
+                () -> patch("/api/v1/customers/9/suspend"), () -> patch("/api/v1/customers/9/activate"));
+    }
+
+    private MockHttpServletRequestBuilder customerUpdateRequest() {
+        return put("/api/v1/customers/9").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"replacement@example.invalid\"}");
+    }
+
+    private String registerSyntheticBearer(UserAccount identity, Long accountId) {
+        identity.enable();
+        ReflectionTestUtils.setField(identity, "id", accountId);
+        when(accounts.findOneById(accountId)).thenReturn(Optional.of(identity));
+        return vehicleListBearer(identity);
+    }
+
+    private UserAccount vehicleListCustomer(Long accountId, Long customerId) {
+        var customer = new Customer();
+        ReflectionTestUtils.setField(customer, "id", customerId);
+        customer.setStatus(CustomerStatus.ACTIVE);
+        customer.setEmail("vehicle.customer@example.invalid");
+        var identity = UserAccount.customer(customer, "synthetic.vehicle.customer", "synthetic-placeholder",
+                new Role("CUSTOMER", "Customer identity"));
+        identity.recordCustomerIdentityProof(51L, "VEHICLE-TEST", customer.getEmail(), JwtTokenTest.NOW);
+        identity.setCustomerInitialPassword("synthetic-hash", JwtTokenTest.NOW);
+        identity.enable();
+        ReflectionTestUtils.setField(identity, "id", accountId);
+        when(accounts.findOneById(accountId)).thenReturn(Optional.of(identity));
+        return identity;
+    }
+
+    private String vehicleListBearer(UserAccount identity) {
+        return "Bearer " + tokens.issue(identity.getId(), identity.getCredentialVersion()).accessToken();
     }
 
     @Test
@@ -849,9 +1109,242 @@ class SecurityFlowTest {
                 argThat(actor -> actor.accountId().equals(42L) && actor.roles().contains("OWNER")));
     }
 
+    @Test
+    void ownerBillingReadAndCalculationRequireSeparateCurrentPermissions() throws Exception {
+        var ownerRole = new Role("OWNER", "Business owner");
+        account.assignRole(ownerRole);
+        mvc.perform(get("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        ownerRole.grantPermission(new Permission("billing:read", "Read invoices"));
+        mvc.perform(get("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.ok").value(true));
+        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        ownerRole.grantPermission(new Permission("billing:calculate", "Calculate invoice"));
+        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.ok").value(true));
+        mvc.perform(post("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        mvc.perform(delete("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void cashierBillingCalculationRequiresIndividualGrantAndRevocationIsImmediate() throws Exception {
+        var calculation = new Permission("billing:calculate", "Calculate invoice");
+        var read = new Permission("billing:read", "Read invoices");
+        role.grantPermission(calculation);
+        role.grantPermission(read);
+        account.grantDirectPermission(read);
+        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        account.grantDirectPermission(calculation);
+        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/v1/billing/invoices/7").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/billing/invoices/7/payments").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        account.revokeDirectPermission(calculation);
+        mvc.perform(post("/api/v1/billing/calculate").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void technicalAdminCannotUseBillingEvenWithAccidentalBillingGrants() throws Exception {
+        var admin = new Role("ADMIN", "Technical support");
+        for (String code : java.util.Set.of("billing:read", "billing:calculate", "billing:create",
+                "billing:issue", "billing:cancel", "payment:create", "payment:read")) {
+            admin.grantPermission(new Permission(code, "Accidental business grant"));
+        }
+        var developer = UserAccount.technical("developer.one", passwords.encode(PASSWORD), admin);
+        developer.enable();
+        ReflectionTestUtils.setField(developer, "id", 42L);
+        when(accounts.findOneById(42L)).thenReturn(Optional.of(developer));
+        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        for (var request : java.util.List.of(
+                get("/api/v1/billing/invoices/7"), post("/api/v1/billing/calculate"),
+                get("/api/v1/billing/invoices"), post("/api/v1/billing/invoices/drafts"),
+                post("/api/v1/billing/invoices/7/issue"), post("/api/v1/billing/invoices/7/cancel"),
+                post("/api/v1/billing/invoices/7/payments"), get("/api/v1/billing/invoices/7/payments"),
+                get("/api/v1/billing/invoices/7/payments/summary"))) {
+            mvc.perform(request.header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    private static final List<String> STAFF_VEHICLE_READS = List.of(
+            "/api/v1/vehicles", "/api/v1/vehicles/7",
+            "/api/v1/vehicles/number/ABC-1234", "/api/v1/vehicles/customer/7");
+    private static final List<String> STAFF_APPOINTMENT_READS = List.of(
+            "/api/v1/appointments", "/api/v1/appointments/today",
+            "/api/v1/appointments/schedule?date=2030-05-10",
+            "/api/v1/appointments/7", "/api/v1/appointments/status/APPROVED",
+            "/api/v1/appointments/date/2030-05-10", "/api/v1/appointments/mobile/0770000000",
+            "/api/v1/appointments/vehicle/ABC-1234");
+
+    @Test
+    void explicitStaffReadRoutesPreserveOwnerAndFailClosedForFutureRoutes() throws Exception {
+        assignOwnerPermission("vehicle:read", "Read vehicles");
+        account.getRoles().iterator().next().grantPermission(new Permission("appointment:read", "Read appointments"));
+        String bearer = "Bearer " + token;
+        assertStaffReadStatus(STAFF_VEHICLE_READS, bearer, 200);
+        assertStaffReadStatus(STAFF_APPOINTMENT_READS, bearer, 200);
+        for (String module : List.of("vehicles", "appointments")) {
+            for (String suffix : List.of("/future-sensitive", "/7/future-sensitive")) {
+                mvc.perform(get("/api/v1/" + module + suffix).header("Authorization", bearer))
+                        .andExpect(status().isForbidden());
+            }
+        }
+        mvc.perform(get("/api/v1/vehicles/customer/future-sensitive").header("Authorization", bearer))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void cashierReadPermissionsRemainIndependentAndRevocationImmediate() throws Exception {
+        var vehicle = new Permission("vehicle:read", "Read vehicles");
+        var appointment = new Permission("appointment:read", "Read appointments");
+        role.grantPermission(vehicle);
+        role.grantPermission(appointment);
+        String bearer = "Bearer " + token;
+        assertStaffReadStatus(STAFF_VEHICLE_READS, bearer, 403);
+        assertStaffReadStatus(STAFF_APPOINTMENT_READS, bearer, 403);
+        account.grantDirectPermission(vehicle);
+        assertStaffReadStatus(STAFF_VEHICLE_READS, bearer, 200);
+        assertStaffReadStatus(STAFF_APPOINTMENT_READS, bearer, 403);
+        account.grantDirectPermission(appointment);
+        assertStaffReadStatus(STAFF_APPOINTMENT_READS, bearer, 200);
+        account.revokeDirectPermission(vehicle);
+        assertStaffReadStatus(STAFF_VEHICLE_READS, bearer, 403);
+        account.revokeDirectPermission(appointment);
+        assertStaffReadStatus(STAFF_APPOINTMENT_READS, bearer, 403);
+    }
+
+    @Test
+    void appointmentManageDoesNotGrantAppointmentRead() throws Exception {
+        assignOwnerPermission("appointment:manage", "Manage appointments");
+        assertStaffReadStatus(STAFF_APPOINTMENT_READS, "Bearer " + token, 403);
+        verifyNoInteractions(appointmentService);
+    }
+
+    @Test
+    void explicitStaffReadsDenyCustomerTechnicalAdminAndAnonymous() throws Exception {
+        String customer = vehicleListBearer(vehicleListCustomer(71L, 9L));
+        var admin = new Role("ADMIN", "Technical support");
+        admin.grantPermission(new Permission("vehicle:read", "Accidental vehicle grant"));
+        admin.grantPermission(new Permission("appointment:read", "Accidental appointment grant"));
+        String technical = registerSyntheticBearer(
+                UserAccount.technical("synthetic.technical", "synthetic-hash", admin), 72L);
+        for (var paths : List.of(STAFF_VEHICLE_READS, STAFF_APPOINTMENT_READS)) {
+            assertStaffReadStatus(paths, customer, 403);
+            assertStaffReadStatus(paths, technical, 403);
+            for (String path : paths) {
+                mvc.perform(get(path)).andExpect(status().isUnauthorized());
+            }
+        }
+        verifyNoInteractions(appointmentService);
+    }
+
+    private void assertStaffReadStatus(List<String> paths, String bearer, int expected) throws Exception {
+        for (String path : paths) {
+            mvc.perform(get(path).header("Authorization", bearer))
+                    .andExpect(status().is(expected));
+        }
+    }
+
+    @Test
+    void member06ReadRoutesAreExplicitlyAllowedButFutureRoutesFailClosed() throws Exception {
+        var ownerRole = new Role("OWNER", "Business owner");
+        for (String code : java.util.Set.of("history:read", "reminder:read", "notification:read", "audit:read")) {
+            ownerRole.grantPermission(new Permission(code, "Reviewed read authority"));
+        }
+        account.assignRole(ownerRole);
+        for (String path : java.util.List.of(
+                "/api/v1/history", "/api/v1/history/7", "/api/v1/history/test",
+                "/api/v1/history/vehicle/7", "/api/v1/history/job/7",
+                "/api/v1/history/technician/00000000-0000-0000-0000-000000000001",
+                "/api/v1/reminders", "/api/v1/reminders/7", "/api/v1/reminders/due",
+                "/api/v1/reminders/vehicle/7", "/api/v1/reminders/customer/7",
+                "/api/v1/notifications", "/api/v1/notifications/7", "/api/v1/notifications/test",
+                "/api/v1/notifications/customer/7", "/api/v1/notifications/vehicle/7",
+                "/api/v1/audit-logs", "/api/v1/audit-logs/7",
+                "/api/v1/audit-logs/entity/VEHICLE/7", "/api/v1/audit-logs/date-range",
+                "/api/v1/audit-logs/actor/7", "/api/v1/audit-logs/action/CREATE")) {
+            mvc.perform(get(path).header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.ok").value(true));
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        }
+        for (String module : java.util.List.of("history", "reminders", "notifications", "audit-logs")) {
+            for (String suffix : java.util.List.of("/future-sensitive", "/7/future-sensitive")) {
+                mvc.perform(get("/api/v1/" + module + suffix).header("Authorization", "Bearer " + token))
+                        .andExpect(status().isForbidden());
+            }
+        }
+        mvc.perform(get("/api/v1/history/technician/future-sensitive")
+                .header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void delegatedHistoryReadDoesNotGrantOtherMember06ReadRoutes() throws Exception {
+        for (String code : java.util.Set.of("history:read", "reminder:read", "notification:read", "audit:read")) {
+            role.grantPermission(new Permission(code, "Accidental shared grant"));
+            account.grantDirectPermission(new Permission(code, "Synthetic direct grant"));
+        }
+        mvc.perform(get("/api/v1/history/vehicle/7").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        for (String path : java.util.List.of("/api/v1/history/future-sensitive",
+                "/api/v1/history/7/future-sensitive", "/api/v1/reminders/7",
+                "/api/v1/notifications/7", "/api/v1/audit-logs/7")) {
+            mvc.perform(get(path).header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
+    void pendingIntegrationRoutesRemainDeniedEvenWithOwnerPermissionGrants() throws Exception {
+        var ownerRole = new Role("OWNER", "Business owner");
+        for (String code : java.util.Set.of(
+                "billing:read", "billing:calculate", "billing:create", "billing:issue",
+                "billing:cancel", "payment:create", "payment:read", "payment:reverse",
+                "ledger:read", "ledger:adjust", "ledger:reverse",
+                "notification:read", "notification:send", "history:read")) {
+            ownerRole.grantPermission(new Permission(code, "Synthetic integration grant"));
+        }
+        account.assignRole(ownerRole);
+        // Exercise real signed-JWT conversion and the actual security filter chain.
+        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        for (var request : java.util.List.of(
+                get("/api/v1/billing/invoices"),
+                post("/api/v1/billing/invoices/drafts"),
+                post("/api/v1/billing/invoices/7/issue"),
+                post("/api/v1/billing/invoices/7/cancel"),
+                post("/api/v1/billing/invoices/7/payments"),
+                get("/api/v1/billing/invoices/7/payments"),
+                get("/api/v1/billing/invoices/7/payments/summary"),
+                get("/api/customer/vehicles/7/history"),
+                post("/api/v1/notifications/callback/7"))) {
+            mvc.perform(request.header("Authorization", "Bearer " + token))
+                    .andExpect(status().isForbidden());
+        }
+        // A provider callback is not a public endpoint until its authentication
+        // and replay policy are approved. No provider calls occur in this test.
+        mvc.perform(post("/api/v1/notifications/callback/7")
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("MessageSid", "synthetic"))
+                .andExpect(status().isUnauthorized());
+    }
+
     @RestController
     static class BusinessProbe {
-        @GetMapping("/api/v1/vehicles") Map<String, Boolean> vehicles() { return Map.of("ok", true); }
+        @GetMapping({"/api/v1/vehicles", "/api/v1/vehicles/{id:[0-9]+}",
+                "/api/v1/vehicles/number/{vehicleNumber}", "/api/v1/vehicles/customer/{customerId}"})
+        Map<String, Boolean> vehicles() { return Map.of("ok", true); }
         @PutMapping("/api/v1/vehicles/{id}") Map<String, Boolean> updateVehicle() { return Map.of("ok", true); }
         // Test-only handlers deliberately include hypothetical future routes.
         // An unexpected grant must produce 200, not be hidden by an unmapped 404.
@@ -881,7 +1374,8 @@ class SecurityFlowTest {
             com.richcomes.garage.auth.controller.CustomerRegistrationDelegationController.class,
             com.richcomes.garage.auth.controller.CustomerMeController.class,
             com.richcomes.garage.auth.controller.CashierPermissionController.class,
-            BusinessProbe.class})
+            BusinessProbe.class, CustomerController.class, CustomerVehicleController.class, CustomerVehicleService.class,
+            AppointmentController.class, CustomerAppointmentController.class})
     static class TestConfig {
         @Bean com.richcomes.garage.auth.recovery.RecoveryService recoveryService() {
             return mock(com.richcomes.garage.auth.recovery.RecoveryService.class);
@@ -897,6 +1391,10 @@ class SecurityFlowTest {
             return mock(com.richcomes.garage.auth.service.UserAccountService.class);
         }
         @Bean UserAccountRepository accounts() { return mock(UserAccountRepository.class); }
+        @Bean VehicleRepository vehicles() { return mock(VehicleRepository.class); }
+        @Bean ServiceHistoryService serviceHistoryService() { return mock(ServiceHistoryService.class); }
+        @Bean CustomerService customerService() { return mock(CustomerService.class); }
+        @Bean AppointmentService appointmentService() { return mock(AppointmentService.class); }
         @Bean com.richcomes.garage.customer.repository.CustomerRepository customerRepository() {
             return mock(com.richcomes.garage.customer.repository.CustomerRepository.class);
         }

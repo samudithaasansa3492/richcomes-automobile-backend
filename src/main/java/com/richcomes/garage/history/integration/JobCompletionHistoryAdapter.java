@@ -1,15 +1,18 @@
 package com.richcomes.garage.history.integration;
 
+import com.richcomes.garage.audit.actor.AuditActor;
 import com.richcomes.garage.history.dto.ServiceHistoryCreateRequest;
 import com.richcomes.garage.history.dto.ServiceHistoryResponse;
 import com.richcomes.garage.history.service.ServiceHistoryService;
 
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Optional;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -76,9 +79,32 @@ public class JobCompletionHistoryAdapter {
         }
 
         // Validate all fields before creating new history.
-
         validateRequest(request);
+        return serviceHistoryService.recordServiceHistory(toHistoryRequest(request));
+    }
 
+    /**
+     * Proposed internal path for a genuine, already-authorized COMPLETED transition.
+     * Caller must hold the parent Job Card write lock in this same transaction,
+     * provide authoritative snapshots, and handle repeated COMPLETED requests
+     * before calling. A pre-existing history row is a reconciliation conflict,
+     * not evidence that this new completion has already been correctly audited.
+     * Never fall back to a synthetic system actor. Mandatory failures propagate.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ServiceHistoryResponse createHistoryFromAuthenticatedJobCompletion(
+            JobCompletionRequest request, AuditActor actor) {
+        Long actorId = Objects.requireNonNull(actor, "Audit actor required").requireUserAccountId();
+        validateIdentity(request);
+        validateRequest(request);
+        if (serviceHistoryService.findExistingHistoryByJobId(request.getJobId()).isPresent()) {
+            throw new IllegalStateException("Existing history requires completion reconciliation");
+        }
+        return serviceHistoryService.recordHistoryFromAuthenticatedJobCompletion(
+                toHistoryRequest(request), actorId);
+    }
+
+    private ServiceHistoryCreateRequest toHistoryRequest(JobCompletionRequest request) {
         ServiceHistoryCreateRequest historyRequest =
                 new ServiceHistoryCreateRequest();
 
@@ -118,9 +144,7 @@ public class JobCompletionHistoryAdapter {
                 request.getNextServiceDate()
         );
 
-        return serviceHistoryService.recordServiceHistory(
-                historyRequest
-        );
+        return historyRequest;
     }
 
     // =====================================================

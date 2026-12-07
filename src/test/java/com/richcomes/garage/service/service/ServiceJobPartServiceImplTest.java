@@ -1,5 +1,4 @@
 package com.richcomes.garage.service.service;
-
 import com.richcomes.garage.inventory.store.entity.StoreLocation;
 import com.richcomes.garage.inventory.store.entity.StoreStockBalance;
 import com.richcomes.garage.inventory.store.repository.StoreLocationRepository;
@@ -65,6 +64,7 @@ class ServiceJobPartServiceImplTest {
 
         job = new ServiceJob();
         job.setId(100L);
+        job.setStatus(ServiceJob.JobStatus.IN_PROGRESS);
 
         store = new StoreLocation();
         ReflectionTestUtils.setField(store, "id", 2L);
@@ -85,24 +85,33 @@ class ServiceJobPartServiceImplTest {
         return dto;
     }
 
-    private void mockStockLookup() {
-        when(stockItemRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(stockItem));
+    private void mockJobLookup() {
+        when(jobRepository.findLockedById(100L))
+                .thenReturn(Optional.of(job));
     }
-
+    private void mockStockLookup() {
+        when(stockItemRepository.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(stockItem));
+    }
     private void mockStoreLookup() {
         when(storeLocationRepository.findById(2L)).thenReturn(Optional.of(store));
     }
 
     private void mockAddPart() {
+
+        mockJobLookup();
         mockStockLookup();
         mockStoreLookup();
-        when(storeStockBalanceRepository.findForUpdate(2L, 1L)).thenReturn(Optional.of(balance));
-        when(jobRepository.findById(100L)).thenReturn(Optional.of(job));
-        when(repository.saveAndFlush(any(ServiceJobPart.class))).thenAnswer(invocation -> {
-            ServiceJobPart part = invocation.getArgument(0);
-            part.setId(50L);
-            return part;
-        });
+
+        when(storeStockBalanceRepository.findForUpdate(2L, 1L))
+                .thenReturn(Optional.of(balance));
+
+        when(repository.saveAndFlush(any(ServiceJobPart.class)))
+                .thenAnswer(invocation -> {
+                    ServiceJobPart part = invocation.getArgument(0);
+                    part.setId(50L);
+                    return part;
+                });
     }
 
     private ServiceJobPart jobPart(double quantity) {
@@ -115,11 +124,52 @@ class ServiceJobPartServiceImplTest {
         return part;
     }
 
+
     private void mockRemoval(ServiceJobPart part) {
-        when(entityManager.find(ServiceJobPart.class, 50L, LockModeType.PESSIMISTIC_WRITE))
+
+        when(repository.findServiceJobIdByPartId(50L))
+                .thenReturn(Optional.of(100L));
+
+        when(jobRepository.findLockedById(100L))
+                .thenReturn(Optional.of(job));
+
+        when(entityManager.find(
+                ServiceJobPart.class,
+                50L,
+                LockModeType.PESSIMISTIC_WRITE))
                 .thenReturn(part);
+
+        mockOriginalIssue(part);
         mockStockLookup();
-        when(storeStockBalanceRepository.findForUpdate(2L, 1L)).thenReturn(Optional.of(balance));
+
+        when(storeStockBalanceRepository.findForUpdate(2L, 1L))
+                .thenReturn(Optional.of(balance));
+    }
+
+
+    private void mockOriginalIssue(ServiceJobPart part) {
+        StockTransaction issue = validIssue();
+        BigDecimal quantity = BigDecimal.valueOf(part.getQuantity());
+        issue.setQuantity(quantity);
+        issue.setQuantityAfter(stockItem.getCurrentQuantity());
+        issue.setQuantityBefore(stockItem.getCurrentQuantity().add(quantity));
+        when(transactionRepository.findByReferenceTypeAndReferenceId("JOB_PART", part.getId()))
+                .thenReturn(List.of(issue));
+    }
+
+    private StoreStockBalance otherBalance(String quantity) {
+        StoreLocation other = new StoreLocation();
+        ReflectionTestUtils.setField(other, "id", 3L);
+        StoreStockBalance row = new StoreStockBalance();
+        row.setStoreLocation(other);
+        row.setStockItem(stockItem);
+        row.setQuantity(new BigDecimal(quantity));
+        return row;
+    }
+
+    private void mockConsistentBalances() {
+        when(storeStockBalanceRepository.findByStockItemId(1L))
+                .thenReturn(List.of(balance, otherBalance("4.000")));
     }
 
     private void assertQuantity(String expected, BigDecimal actual) {
@@ -138,6 +188,7 @@ class ServiceJobPartServiceImplTest {
     @Test
     void addPart_ShouldDeductStock() {
         mockAddPart();
+        mockConsistentBalances();
         ServiceJobPartDTO result = service.addJobPart(createRequest(2.0));
         assertEquals(50L, result.getId());
         assertEquals(2L, result.getStoreLocationId());
@@ -159,6 +210,7 @@ class ServiceJobPartServiceImplTest {
     @Test
     void addDecimalPart_ShouldDeductPrecisely() {
         mockAddPart();
+        mockConsistentBalances();
         service.addJobPart(createRequest(1.5));
         assertQuantity("8.500", stockItem.getCurrentQuantity());
         assertQuantity("4.500", balance.getQuantity());
@@ -170,37 +222,80 @@ class ServiceJobPartServiceImplTest {
 
     @Test
     void insufficientStock_ShouldReject() {
+
+        mockJobLookup();
         mockStockLookup();
-        assertStatus(400, () -> service.addJobPart(createRequest(15.0)));
+
+        assertStatus(400,
+                () -> service.addJobPart(createRequest(15.0)));
+
         assertQuantity("10.000", stockItem.getCurrentQuantity());
-        verify(repository, never()).saveAndFlush(any(ServiceJobPart.class));
-        verifyNoInteractions(transactionRepository, storeStockBalanceRepository);
+
+        verify(repository, never())
+                .saveAndFlush(any(ServiceJobPart.class));
+
+        verifyNoInteractions(
+                transactionRepository,
+                storeStockBalanceRepository);
     }
 
     @Test
     void inactiveStockItem_ShouldReject() {
+
         stockItem.setActive(false);
+
+        mockJobLookup();
         mockStockLookup();
-        assertStatus(400, () -> service.addJobPart(createRequest(1.0)));
-        verifyNoInteractions(repository, transactionRepository, storeLocationRepository);
+
+        assertStatus(400,
+                () -> service.addJobPart(createRequest(1.0)));
+
+        verifyNoInteractions(
+                repository,
+                transactionRepository,
+                storeLocationRepository);
     }
 
     @Test
     void zeroQuantity_ShouldReject() {
-        assertStatus(400, () -> service.addJobPart(createRequest(0.0)));
-        verifyNoInteractions(stockItemRepository, transactionRepository, repository);
+
+        mockJobLookup();
+
+        assertStatus(400,
+                () -> service.addJobPart(createRequest(0.0)));
+
+        verifyNoInteractions(
+                stockItemRepository,
+                transactionRepository,
+                repository);
     }
 
     @Test
     void negativeQuantity_ShouldReject() {
-        assertStatus(400, () -> service.addJobPart(createRequest(-1.0)));
-        verifyNoInteractions(stockItemRepository, transactionRepository, repository);
+
+        mockJobLookup();
+
+        assertStatus(400,
+                () -> service.addJobPart(createRequest(-1.0)));
+
+        verifyNoInteractions(
+                stockItemRepository,
+                transactionRepository,
+                repository);
     }
 
     @Test
     void invalidDecimalPrecision_ShouldReject() {
-        assertStatus(400, () -> service.addJobPart(createRequest(1.2345)));
-        verifyNoInteractions(stockItemRepository, transactionRepository, repository);
+
+        mockJobLookup();
+
+        assertStatus(400,
+                () -> service.addJobPart(createRequest(1.2345)));
+
+        verifyNoInteractions(
+                stockItemRepository,
+                transactionRepository,
+                repository);
     }
 
     @Test
@@ -209,6 +304,7 @@ class ServiceJobPartServiceImplTest {
         balance.setQuantity(new BigDecimal("4.500"));
         ServiceJobPart part = jobPart(1.5);
         mockRemoval(part);
+        mockConsistentBalances();
         service.removeJobPart(50L);
         assertQuantity("10.000", stockItem.getCurrentQuantity());
         assertQuantity("6.000", balance.getQuantity());
@@ -227,8 +323,8 @@ class ServiceJobPartServiceImplTest {
 
     @Test
     void removeNonExistingPart_ShouldReject() {
-        when(entityManager.find(ServiceJobPart.class, 99L, LockModeType.PESSIMISTIC_WRITE))
-                .thenReturn(null);
+        when(repository.findServiceJobIdByPartId(99L))
+                .thenReturn(Optional.empty());
         assertStatus(404, () -> service.removeJobPart(99L));
         verifyNoInteractions(stockItemRepository, transactionRepository);
     }
@@ -254,6 +350,7 @@ class ServiceJobPartServiceImplTest {
 
     @Test
     void unknownStore_ShouldReject() {
+        mockJobLookup();
         mockStockLookup();
         when(storeLocationRepository.findById(2L)).thenReturn(Optional.empty());
         assertStatus(404, () -> service.addJobPart(createRequest(1.0)));
@@ -263,6 +360,7 @@ class ServiceJobPartServiceImplTest {
     @Test
     void inactiveStore_ShouldReject() {
         store.setActive(false);
+        mockJobLookup();
         mockStockLookup();
         mockStoreLookup();
         assertStatus(400, () -> service.addJobPart(createRequest(1.0)));
@@ -271,6 +369,7 @@ class ServiceJobPartServiceImplTest {
 
     @Test
     void missingStoreBalance_ShouldReject() {
+        mockJobLookup();
         mockStockLookup();
         mockStoreLookup();
         when(storeStockBalanceRepository.findForUpdate(2L, 1L)).thenReturn(Optional.empty());
@@ -282,6 +381,7 @@ class ServiceJobPartServiceImplTest {
     @Test
     void insufficientSelectedStoreStock_ShouldRejectWithoutChangingGlobal() {
         balance.setQuantity(new BigDecimal("0.500"));
+        mockJobLookup();
         mockStockLookup();
         mockStoreLookup();
         when(storeStockBalanceRepository.findForUpdate(2L, 1L)).thenReturn(Optional.of(balance));
@@ -295,6 +395,7 @@ class ServiceJobPartServiceImplTest {
     @Test
     void pcsFractionalIssue_ShouldReject() {
         stockItem.setUnit("PCS");
+        mockJobLookup();
         mockStockLookup();
         assertStatus(400, () -> service.addJobPart(createRequest(1.5)));
         verifyNoInteractions(storeLocationRepository, storeStockBalanceRepository, transactionRepository);
@@ -304,6 +405,9 @@ class ServiceJobPartServiceImplTest {
     void removeLegacyPartWithoutStore_ShouldRejectWithoutRestoring() {
         ServiceJobPart part = jobPart(1.0);
         part.setStoreLocation(null);
+        when(repository.findServiceJobIdByPartId(50L))
+                .thenReturn(Optional.of(100L));
+        mockJobLookup();
         when(entityManager.find(ServiceJobPart.class, 50L, LockModeType.PESSIMISTIC_WRITE))
                 .thenReturn(part);
         assertStatus(409, () -> service.removeJobPart(50L));
@@ -314,14 +418,18 @@ class ServiceJobPartServiceImplTest {
     @Test
     void removePartWhenOriginalBalanceMissing_ShouldReject() {
         ServiceJobPart part = jobPart(1.0);
+        when(repository.findServiceJobIdByPartId(50L))
+                .thenReturn(Optional.of(100L));
+        mockJobLookup();
         when(entityManager.find(ServiceJobPart.class, 50L, LockModeType.PESSIMISTIC_WRITE))
                 .thenReturn(part);
+        mockOriginalIssue(part);
         mockStockLookup();
         when(storeStockBalanceRepository.findForUpdate(2L, 1L)).thenReturn(Optional.empty());
         assertStatus(409, () -> service.removeJobPart(50L));
         assertQuantity("10.000", stockItem.getCurrentQuantity());
         verify(repository, never()).delete(any(ServiceJobPart.class));
-        verifyNoInteractions(transactionRepository);
+        verify(transactionRepository, never()).save(any(StockTransaction.class));
     }
 
     @Test
@@ -331,9 +439,319 @@ class ServiceJobPartServiceImplTest {
         balance.setQuantity(new BigDecimal("4.000"));
         ServiceJobPart part = jobPart(2.0);
         mockRemoval(part);
+        mockConsistentBalances();
         service.removeJobPart(50L);
         assertQuantity("10.000", stockItem.getCurrentQuantity());
         assertQuantity("6.000", balance.getQuantity());
         verify(repository).delete(part);
+    }
+
+    @Test
+    void addPartToCompletedJob_ShouldRejectWithoutChangingStock() {
+        job.setStatus(ServiceJob.JobStatus.COMPLETED);
+        mockJobLookup();
+        assertStatus(409, () -> service.addJobPart(createRequest(2.0)));
+        assertQuantity("10.000", stockItem.getCurrentQuantity());
+        assertQuantity("6.000", balance.getQuantity());
+        verifyNoInteractions(repository, stockItemRepository,
+                storeStockBalanceRepository, transactionRepository);
+    }
+
+    @Test
+    void removePartFromClosedJob_ShouldRejectWithoutRestoringStock() {
+        job.setStatus(ServiceJob.JobStatus.CLOSED);
+        when(repository.findServiceJobIdByPartId(50L)).thenReturn(Optional.of(100L));
+        mockJobLookup();
+        assertStatus(409, () -> service.removeJobPart(50L));
+        verifyNoInteractions(entityManager, stockItemRepository,
+                storeStockBalanceRepository, transactionRepository);
+        verify(repository, never()).delete(any(ServiceJobPart.class));
+    }
+
+    @Test
+    void addPartToCancelledJob_ShouldReject() {
+        job.setStatus(ServiceJob.JobStatus.CANCELLED);
+        mockJobLookup();
+        assertStatus(409, () -> service.addJobPart(createRequest(1.0)));
+        verifyNoInteractions(repository, stockItemRepository,
+                storeStockBalanceRepository, transactionRepository);
+    }
+
+    @Test
+    void removePartAfterConcurrentRemoval_ShouldReject() {
+        when(repository.findServiceJobIdByPartId(50L)).thenReturn(Optional.of(100L));
+        mockJobLookup();
+        when(entityManager.find(ServiceJobPart.class, 50L, LockModeType.PESSIMISTIC_WRITE))
+                .thenReturn(null);
+        assertStatus(404, () -> service.removeJobPart(50L));
+        verifyNoInteractions(stockItemRepository, storeStockBalanceRepository,
+                transactionRepository);
+    }
+
+    @Test
+    void removePartWithChangedParent_ShouldReject() {
+        ServiceJobPart part = jobPart(1.0);
+        ServiceJob otherJob = new ServiceJob();
+        otherJob.setId(200L);
+        part.setServiceJob(otherJob);
+        when(repository.findServiceJobIdByPartId(50L)).thenReturn(Optional.of(100L));
+        mockJobLookup();
+        when(entityManager.find(ServiceJobPart.class, 50L, LockModeType.PESSIMISTIC_WRITE))
+                .thenReturn(part);
+        assertStatus(409, () -> service.removeJobPart(50L));
+        verifyNoInteractions(stockItemRepository, storeStockBalanceRepository,
+                transactionRepository);
+    }
+
+    private StockTransaction validIssue() {
+        StockTransaction transaction = new StockTransaction();
+        transaction.setStockItem(stockItem);
+        transaction.setStoreLocation(store);
+        transaction.setTransactionType(StockTransactionType.STOCK_OUT);
+        transaction.setQuantity(new BigDecimal("2.000"));
+        transaction.setQuantityBefore(new BigDecimal("12.000"));
+        transaction.setQuantityAfter(new BigDecimal("10.000"));
+        transaction.setReferenceType("JOB_PART");
+        transaction.setReferenceId(50L);
+        return transaction;
+    }
+
+    private void mockFinalization(List<StockTransaction> transactions) {
+        mockJobLookup();
+        when(repository.findByServiceJobId(100L)).thenReturn(List.of(jobPart(2.0)));
+        when(transactionRepository.findByReferenceTypeAndReferenceId("JOB_PART", 50L))
+                .thenReturn(transactions);
+    }
+
+    @Test
+    void finalizationWithValidIssue_ShouldNotDeductAgain() {
+        mockFinalization(List.of(validIssue()));
+        assertDoesNotThrow(() -> service.validateStockFinalization(100L));
+        assertQuantity("10.000", stockItem.getCurrentQuantity());
+        assertQuantity("6.000", balance.getQuantity());
+        verifyNoInteractions(stockItemRepository, storeStockBalanceRepository);
+        verify(transactionRepository, never()).save(any(StockTransaction.class));
+    }
+
+    @Test
+    void finalizationWithoutParts_ShouldSucceed() {
+        mockJobLookup();
+        when(repository.findByServiceJobId(100L)).thenReturn(List.of());
+        assertDoesNotThrow(() -> service.validateStockFinalization(100L));
+        verifyNoInteractions(transactionRepository, stockItemRepository,
+                storeStockBalanceRepository);
+    }
+
+    @Test
+    void finalizationWithMissingIssue_ShouldReject() {
+        mockFinalization(List.of());
+        assertStatus(409, () -> service.validateStockFinalization(100L));
+    }
+
+    @Test
+    void finalizationWithDuplicateIssues_ShouldReject() {
+        mockFinalization(List.of(validIssue(), validIssue()));
+        assertStatus(409, () -> service.validateStockFinalization(100L));
+    }
+
+    @Test
+    void finalizationWithWrongQuantity_ShouldReject() {
+        StockTransaction transaction = validIssue();
+        transaction.setQuantity(new BigDecimal("3.000"));
+        mockFinalization(List.of(transaction));
+        assertStatus(409, () -> service.validateStockFinalization(100L));
+    }
+
+    @Test
+    void finalizationWithWrongStore_ShouldReject() {
+        StockTransaction transaction = validIssue();
+        StoreLocation otherStore = new StoreLocation();
+        ReflectionTestUtils.setField(otherStore, "id", 3L);
+        transaction.setStoreLocation(otherStore);
+        mockFinalization(List.of(transaction));
+        assertStatus(409, () -> service.validateStockFinalization(100L));
+    }
+
+    @Test
+    void finalizationWithWrongTransactionType_ShouldReject() {
+        StockTransaction transaction = validIssue();
+        transaction.setTransactionType(StockTransactionType.STOCK_IN);
+        mockFinalization(List.of(transaction));
+        assertStatus(409, () -> service.validateStockFinalization(100L));
+    }
+
+    @Test
+    void finalizationWithInvalidBalanceCalculation_ShouldReject() {
+        StockTransaction transaction = validIssue();
+        transaction.setQuantityAfter(new BigDecimal("9.000"));
+        mockFinalization(List.of(transaction));
+        assertStatus(409, () -> service.validateStockFinalization(100L));
+    }
+    @Test
+    void finalizationWithMissingJobPartId_ShouldReject() {
+
+        ServiceJobPart part = jobPart(2.0);
+        part.setId(null);
+
+        mockJobLookup();
+
+        when(repository.findByServiceJobId(100L))
+                .thenReturn(List.of(part));
+
+        assertStatus(409,
+                () -> service.validateStockFinalization(100L));
+
+        verifyNoInteractions(
+                transactionRepository,
+                stockItemRepository,
+                storeStockBalanceRepository);
+    }
+
+    @Test
+    void finalizationWithMissingStoreId_ShouldReject() {
+
+        ServiceJobPart part = jobPart(2.0);
+
+        StoreLocation invalidStore = new StoreLocation();
+        part.setStoreLocation(invalidStore);
+
+        mockJobLookup();
+
+        when(repository.findByServiceJobId(100L))
+                .thenReturn(List.of(part));
+
+        assertStatus(409,
+                () -> service.validateStockFinalization(100L));
+
+        verifyNoInteractions(
+                transactionRepository,
+                stockItemRepository,
+                storeStockBalanceRepository);
+    }
+    private void assertRemovalRejectedForLedger(List<StockTransaction> movements) {
+        ServiceJobPart part = jobPart(2.0);
+        when(repository.findServiceJobIdByPartId(50L)).thenReturn(Optional.of(100L));
+        mockJobLookup();
+        when(entityManager.find(ServiceJobPart.class, 50L, LockModeType.PESSIMISTIC_WRITE))
+                .thenReturn(part);
+        when(transactionRepository.findByReferenceTypeAndReferenceId("JOB_PART", 50L))
+                .thenReturn(movements);
+        assertStatus(409, () -> service.removeJobPart(50L));
+        assertQuantity("10.000", stockItem.getCurrentQuantity());
+        assertQuantity("6.000", balance.getQuantity());
+        verifyNoInteractions(stockItemRepository, storeStockBalanceRepository);
+        verify(transactionRepository, never()).save(any(StockTransaction.class));
+        verify(repository, never()).delete(any(ServiceJobPart.class));
+    }
+
+    @Test
+    void removalWithMissingIssue_ShouldReject() {
+        assertRemovalRejectedForLedger(List.of());
+    }
+
+    @Test
+    void removalWithDuplicateIssues_ShouldReject() {
+        assertRemovalRejectedForLedger(List.of(validIssue(), validIssue()));
+    }
+
+    @Test
+    void removalWithPreviousRestoration_ShouldReject() {
+        StockTransaction restored = validIssue();
+        restored.setTransactionType(StockTransactionType.STOCK_IN);
+        assertRemovalRejectedForLedger(List.of(validIssue(), restored));
+    }
+
+    @Test
+    void removalWithWrongItem_ShouldReject() {
+        StockTransaction issue = validIssue();
+        StockItem other = new StockItem();
+        other.setId(99L);
+        issue.setStockItem(other);
+        assertRemovalRejectedForLedger(List.of(issue));
+    }
+
+    @Test
+    void removalWithWrongStore_ShouldReject() {
+        StockTransaction issue = validIssue();
+        StoreLocation other = new StoreLocation();
+        ReflectionTestUtils.setField(other, "id", 99L);
+        issue.setStoreLocation(other);
+        assertRemovalRejectedForLedger(List.of(issue));
+    }
+
+    @Test
+    void removalWithWrongQuantity_ShouldReject() {
+        StockTransaction issue = validIssue();
+        issue.setQuantity(new BigDecimal("3.000"));
+        assertRemovalRejectedForLedger(List.of(issue));
+    }
+
+    @Test
+    void removalWithInvalidArithmetic_ShouldReject() {
+        StockTransaction issue = validIssue();
+        issue.setQuantityAfter(new BigDecimal("9.000"));
+        assertRemovalRejectedForLedger(List.of(issue));
+    }
+
+    @Test
+    void removalWithWrongReference_ShouldReject() {
+        StockTransaction issue = validIssue();
+        issue.setReferenceId(99L);
+        assertRemovalRejectedForLedger(List.of(issue));
+    }
+
+    @Test
+    void removalWithOnlyRestoration_ShouldReject() {
+        StockTransaction issue = validIssue();
+        issue.setTransactionType(StockTransactionType.STOCK_IN);
+        assertRemovalRejectedForLedger(List.of(issue));
+    }
+
+
+    @Test
+    void issueWithGlobalStoreMismatch_ShouldRejectBeforeWrites() {
+        mockJobLookup();
+        mockStockLookup();
+        mockStoreLookup();
+        when(storeStockBalanceRepository.findForUpdate(2L, 1L)).thenReturn(Optional.of(balance));
+        when(storeStockBalanceRepository.findByStockItemId(1L)).thenReturn(List.of(balance));
+        assertStatus(409, () -> service.addJobPart(createRequest(1.0)));
+        assertQuantity("10.000", stockItem.getCurrentQuantity());
+        assertQuantity("6.000", balance.getQuantity());
+        verify(repository, never()).saveAndFlush(any(ServiceJobPart.class));
+        verify(stockItemRepository, never()).saveAndFlush(any(StockItem.class));
+        verify(storeStockBalanceRepository, never()).saveAndFlush(any(StoreStockBalance.class));
+        verifyNoInteractions(transactionRepository);
+    }
+
+    @Test
+    void restoreWithGlobalStoreMismatch_ShouldRejectBeforeWrites() {
+        ServiceJobPart part = jobPart(1.0);
+        mockRemoval(part);
+        when(storeStockBalanceRepository.findByStockItemId(1L)).thenReturn(List.of(balance));
+        assertStatus(409, () -> service.removeJobPart(50L));
+        assertQuantity("10.000", stockItem.getCurrentQuantity());
+        assertQuantity("6.000", balance.getQuantity());
+        verify(repository, never()).delete(any(ServiceJobPart.class));
+        verify(stockItemRepository, never()).saveAndFlush(any(StockItem.class));
+        verify(storeStockBalanceRepository, never()).saveAndFlush(any(StoreStockBalance.class));
+        verify(transactionRepository, never()).save(any(StockTransaction.class));
+    }
+
+    @Test
+    void issueWithInvalidOtherStoreBalance_ShouldRejectBeforeWrites() {
+        mockJobLookup();
+        mockStockLookup();
+        mockStoreLookup();
+        when(storeStockBalanceRepository.findForUpdate(2L, 1L)).thenReturn(Optional.of(balance));
+        when(storeStockBalanceRepository.findByStockItemId(1L))
+                .thenReturn(List.of(balance, otherBalance("-1")));
+        assertStatus(409, () -> service.addJobPart(createRequest(1.0)));
+        assertQuantity("10.000", stockItem.getCurrentQuantity());
+        assertQuantity("6.000", balance.getQuantity());
+        verify(repository, never()).saveAndFlush(any(ServiceJobPart.class));
+        verify(stockItemRepository, never()).saveAndFlush(any(StockItem.class));
+        verify(storeStockBalanceRepository, never()).saveAndFlush(any(StoreStockBalance.class));
+        verifyNoInteractions(transactionRepository);
     }
 }
