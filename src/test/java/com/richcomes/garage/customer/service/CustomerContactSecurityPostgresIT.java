@@ -963,6 +963,36 @@ class CustomerContactSecurityPostgresIT {
     }
 
 
+    @Test
+    void contactFirstBlocksConcurrentSuspensionUntilContactCommit() throws Exception {
+        Fixture fixture = createFixture(true);
+        String bearer = assertBearerInitiallyUsable(fixture);
+
+        // Unlike the post-commit ordering test, both transactions overlap.
+        // The helper observes pg_blocking_pids before releasing the first.
+        assertSecondWaitsForFirst(
+                () -> updateBothContacts(fixture),
+                () -> customerService.suspendCustomer(fixture.customerId(), fixture.actor())
+        );
+
+        assertStatusAndContactSecurity(fixture, CustomerStatus.SUSPENDED, bearer);
+    }
+
+    @Test
+    void contactFirstBlocksConcurrentReactivationUntilContactCommit() throws Exception {
+        Fixture fixture = createFixture(true);
+        String bearer = assertBearerInitiallyUsable(fixture);
+        customerService.suspendCustomer(fixture.customerId(), fixture.actor());
+        assertEquals(CustomerStatus.SUSPENDED, loadCustomer(fixture).getStatus());
+
+        assertSecondWaitsForFirst(
+                () -> updateBothContacts(fixture),
+                () -> customerService.activateCustomer(fixture.customerId(), fixture.actor())
+        );
+
+        assertStatusAndContactSecurity(fixture, CustomerStatus.ACTIVE, bearer);
+    }
+
     private String assertBearerInitiallyUsable(Fixture fixture) throws Exception {
         String bearer = customerBearer(fixture);
         mvc.perform(get("/api/customer/me").header("Authorization", bearer)).andExpect(status().isOk());
@@ -985,11 +1015,135 @@ class CustomerContactSecurityPostgresIT {
                 () -> assertFalse(customer.isEmailConsent(), "Email consent must be cleared"),
                 () -> assertFalse(customer.isMobileVerified(), "Mobile verification must be cleared"),
                 () -> assertFalse(customer.isSmsConsent(), "SMS consent must be cleared"),
-                () -> assertRevoked(fixture),
+                () -> assertClearedIdentity(loadAccount(fixture),
+                        fixture.version() + (expectedStatus == CustomerStatus.ACTIVE ? 3 : 2)),
                 () -> assertEquals(0, challengeCount(fixture)),
-                () -> assertAuditCodes(fixture.accountId(), IDENTITY_REVOKED),
+                () -> {
+                    if (expectedStatus == CustomerStatus.ACTIVE) {
+                        assertAuditCodes(fixture.accountId(), IDENTITY_REVOKED,
+                                "CUSTOMER_SUSPENSION_TOKENS_REVOKED", "CUSTOMER_REACTIVATION_TOKENS_REVOKED");
+                    } else {
+                        assertAuditCodes(fixture.accountId(), IDENTITY_REVOKED,
+                                "CUSTOMER_SUSPENSION_TOKENS_REVOKED");
+                    }
+                },
+                () -> assertBusinessStatusAudits(fixture, expectedStatus == CustomerStatus.ACTIVE ? 1 : 0, 1),
                 () -> mvc.perform(get("/api/customer/me").header("Authorization", bearer))
                         .andExpect(status().isUnauthorized()));
+    }
+
+    private void assertBusinessStatusAudits(Fixture fixture, int activations, int suspensions) {
+        assertEquals(activations, sql.queryForObject("""
+                SELECT count(*) FROM garage.audit_logs
+                WHERE entity_type = 'CUSTOMER' AND entity_id = ? AND actor_user_id = ?
+                  AND action = 'CUSTOMER_ACTIVATED' AND old_value = 'SUSPENDED' AND new_value = 'ACTIVE'
+                """, Integer.class, fixture.customerId(), fixture.actor().accountId()));
+        assertEquals(suspensions, sql.queryForObject("""
+                SELECT count(*) FROM garage.audit_logs
+                WHERE entity_type = 'CUSTOMER' AND entity_id = ? AND actor_user_id = ?
+                  AND action = 'CUSTOMER_SUSPENDED' AND old_value = 'ACTIVE' AND new_value = 'SUSPENDED'
+                """, Integer.class, fixture.customerId(), fixture.actor().accountId()));
+    }
+
+    @Test
+    void realLoginJwtCannotResurrectAfterLegacySuspensionAndReactivation() throws Exception {
+        Fixture fixture = createFixture(true);
+        String password = "synthetic status lifecycle password";
+        String hash = passwords.encode(password);
+        sql.update("UPDATE garage.user_accounts SET password_hash = ? WHERE id = ?", hash, fixture.accountId());
+        String username = loadAccount(fixture).getUsername();
+        String loginBody = "{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}";
+        String loginResponse = mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String oldBearer = "Bearer " + com.jayway.jsonpath.JsonPath.<String>read(loginResponse, "$.accessToken");
+        mvc.perform(get("/api/customer/me").header("Authorization", oldBearer)).andExpect(status().isOk());
+
+        // Simulate a legacy status-only suspension that never revoked credentials.
+        sql.update("UPDATE garage.customers SET status = 'SUSPENDED' WHERE id = ?", fixture.customerId());
+        assertEquals(fixture.version(), loadAccount(fixture).getCredentialVersion());
+        mvc.perform(get("/api/customer/me").header("Authorization", oldBearer)).andExpect(status().isUnauthorized());
+
+        String ownerBearer = "Bearer " + tokenService.issue(fixture.actor().accountId()).accessToken();
+        mvc.perform(patch("/api/v1/customers/{id}/activate", fixture.customerId())
+                        .header("Authorization", ownerBearer)).andExpect(status().isOk());
+        mvc.perform(patch("/api/v1/customers/{id}/activate", fixture.customerId())
+                        .header("Authorization", ownerBearer)).andExpect(status().isOk());
+        assertEquals(CustomerStatus.ACTIVE, loadCustomer(fixture).getStatus());
+        UserAccount account = loadAccount(fixture);
+        assertEquals(fixture.version() + 1, account.getCredentialVersion());
+        assertEquals(hash, account.getPasswordHash());
+        assertTrue(account.isEnabled());
+        assertTrue(account.hasCustomerVerifiedIdentity());
+        assertTrue(account.hasCustomerChosenPassword());
+        assertEquals(OLD_EMAIL, account.getRecoveryEmail());
+        assertEquals(0, challengeCount(fixture));
+        assertAuditCodes(fixture.accountId(), "CUSTOMER_REACTIVATION_TOKENS_REVOKED");
+        assertBusinessStatusAudits(fixture, 1, 0);
+        mvc.perform(get("/api/customer/me").header("Authorization", oldBearer)).andExpect(status().isUnauthorized());
+        String freshResponse = mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String freshBearer = "Bearer " + com.jayway.jsonpath.JsonPath.<String>read(freshResponse, "$.accessToken");
+        mvc.perform(get("/api/customer/me").header("Authorization", freshBearer)).andExpect(status().isOk());
+    }
+
+    @Test
+    void mandatoryBusinessAuditConstraintFailureRollsBackSuspension() throws Exception {
+        Fixture fixture = createFixture(true);
+        String bearer = assertBearerInitiallyUsable(fixture);
+        assertIsolatedPostgres();
+        // Only this synthetic customer/action is rejected; NOT VALID leaves prior rows untouched.
+        sql.execute("ALTER TABLE garage.audit_logs ADD CONSTRAINT c01_test_reject_suspension "
+                + "CHECK (NOT (entity_type = 'CUSTOMER' AND entity_id = " + fixture.customerId()
+                + " AND action = 'CUSTOMER_SUSPENDED')) NOT VALID");
+        try {
+            RuntimeException failure = assertThrows(RuntimeException.class,
+                    () -> customerService.suspendCustomer(fixture.customerId(), fixture.actor()));
+            Throwable cause = failure;
+            boolean constraintViolation = false;
+            while (cause != null) {
+                if (cause instanceof java.sql.SQLException exception
+                        && "23514".equals(exception.getSQLState())
+                        && exception.getMessage().contains("c01_test_reject_suspension")) {
+                    constraintViolation = true;
+                    break;
+                }
+                cause = cause.getCause();
+            }
+            assertTrue(constraintViolation, "Expected the deliberate PostgreSQL business audit constraint violation");
+            assertEquals(CustomerStatus.ACTIVE, loadCustomer(fixture).getStatus());
+            assertIdentityPreserved(fixture);
+            assertAuditCodes(fixture.accountId());
+            assertBusinessStatusAudits(fixture, 0, 0);
+            mvc.perform(get("/api/customer/me").header("Authorization", bearer)).andExpect(status().isOk());
+        } finally {
+            sql.execute("ALTER TABLE garage.audit_logs DROP CONSTRAINT c01_test_reject_suspension");
+        }
+    }
+
+    @Test
+    void concurrentDuplicateSuspensionAndReactivationAreIdempotent() throws Exception {
+        Fixture fixture = createFixture(true);
+        String bearer = assertBearerInitiallyUsable(fixture);
+        assertSecondWaitsForFirst(
+                () -> customerService.suspendCustomer(fixture.customerId(), fixture.actor()),
+                () -> customerService.suspendCustomer(fixture.customerId(), fixture.actor()));
+        assertEquals(CustomerStatus.SUSPENDED, loadCustomer(fixture).getStatus());
+        assertEquals(fixture.version() + 1, loadAccount(fixture).getCredentialVersion());
+        assertBusinessStatusAudits(fixture, 0, 1);
+        mvc.perform(get("/api/customer/me").header("Authorization", bearer)).andExpect(status().isUnauthorized());
+
+        assertSecondWaitsForFirst(
+                () -> customerService.activateCustomer(fixture.customerId(), fixture.actor()),
+                () -> customerService.activateCustomer(fixture.customerId(), fixture.actor()));
+        assertEquals(CustomerStatus.ACTIVE, loadCustomer(fixture).getStatus());
+        assertEquals(fixture.version() + 2, loadAccount(fixture).getCredentialVersion());
+        assertEquals(0, challengeCount(fixture));
+        assertAuditCodes(fixture.accountId(), "CUSTOMER_SUSPENSION_TOKENS_REVOKED",
+                "CUSTOMER_REACTIVATION_TOKENS_REVOKED");
+        assertBusinessStatusAudits(fixture, 1, 1);
+        mvc.perform(get("/api/customer/me").header("Authorization", bearer)).andExpect(status().isUnauthorized());
     }
 
     private void runAfterFirstCommit(Runnable first, Runnable second) throws Exception {
