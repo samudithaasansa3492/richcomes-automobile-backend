@@ -142,6 +142,14 @@ jobs:
           env -i HOME="$HOME" USER="runner" PATH="$PATH" JAVA_HOME="$JAVA_HOME" \
             bash scripts/validate-spring-context-isolated.sh
 
+      - name: Inventory PostgreSQL acceptance (separate disposable database)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/validate-inventory-isolated.sh
+          env -i HOME="$HOME" USER="runner" PATH="$PATH" JAVA_HOME="$JAVA_HOME" \
+            bash scripts/validate-inventory-isolated.sh
+
       - name: Flyway fresh and V1-V14 upgrade on isolated PostgreSQL
         shell: bash
         run: |

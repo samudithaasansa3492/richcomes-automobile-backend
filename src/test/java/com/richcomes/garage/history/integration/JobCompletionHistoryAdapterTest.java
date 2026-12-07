@@ -1,5 +1,7 @@
 package com.richcomes.garage.history.integration;
 
+import com.richcomes.garage.audit.actor.AuditActor;
+import com.richcomes.garage.auth.security.AccountPrincipal;
 import com.richcomes.garage.history.dto.ServiceHistoryCreateRequest;
 import com.richcomes.garage.history.dto.ServiceHistoryResponse;
 import com.richcomes.garage.history.service.ServiceHistoryService;
@@ -72,6 +74,86 @@ class JobCompletionHistoryAdapterTest {
         validRequest.setNextServiceDate(
                 NEXT_SERVICE_DATE
         );
+    }
+
+    private AuditActor completionActor() {
+        return AuditActor.fromAuthenticatedPrincipal(new AccountPrincipal(
+                42L, TECHNICIAN_ID, "synthetic.owner", java.util.Set.of("OWNER"),
+                java.util.Set.of("service:update")));
+    }
+
+    @Test
+    void authenticatedCompletionUsesExplicitAccountAndAuthoritativeSnapshot() {
+        mockNoExistingHistory();
+        ServiceHistoryResponse expected = createHistoryResponse();
+        when(serviceHistoryService.recordHistoryFromAuthenticatedJobCompletion(
+                any(ServiceHistoryCreateRequest.class), eq(42L))).thenReturn(expected);
+        assertSame(expected, adapter.createHistoryFromAuthenticatedJobCompletion(validRequest, completionActor()));
+        var request = ArgumentCaptor.forClass(ServiceHistoryCreateRequest.class);
+        verify(serviceHistoryService).recordHistoryFromAuthenticatedJobCompletion(request.capture(), eq(42L));
+        assertEquals(100L, request.getValue().getJobId());
+        assertEquals(10L, request.getValue().getVehicleId());
+        assertEquals(TECHNICIAN_ID, request.getValue().getTechnicianId());
+        assertEquals(new BigDecimal("15000.00"), request.getValue().getTotalCost());
+        assertEquals(50000, request.getValue().getOdometer());
+        verify(serviceHistoryService).findExistingHistoryByJobId(100L);
+        verifyNoMoreInteractions(serviceHistoryService);
+    }
+
+    @Test
+    void authenticatedCompletionRejectsNonUserAndMissingActorBeforeLookup() {
+        assertThrows(NullPointerException.class,
+                () -> adapter.createHistoryFromAuthenticatedJobCompletion(validRequest, null));
+        assertThrows(IllegalStateException.class, () -> adapter.createHistoryFromAuthenticatedJobCompletion(
+                validRequest, AuditActor.forSystemOperation(AuditActor.SystemOperation.REMINDER_SCHEDULER)));
+        assertThrows(IllegalStateException.class, () -> adapter.createHistoryFromAuthenticatedJobCompletion(
+                validRequest, AuditActor.forGuestOperation(AuditActor.GuestOperation.APPOINTMENT_BOOKING)));
+        verifyNoInteractions(serviceHistoryService);
+    }
+
+    @Test
+    void genuineCompletionRejectsPreexistingHistoryRatherThanSilentlyReusingIt() {
+        when(serviceHistoryService.findExistingHistoryByJobId(100L))
+                .thenReturn(Optional.of(createHistoryResponse()));
+        assertThrows(IllegalStateException.class,
+                () -> adapter.createHistoryFromAuthenticatedJobCompletion(validRequest, completionActor()));
+        verify(serviceHistoryService).findExistingHistoryByJobId(100L);
+        verifyNoMoreInteractions(serviceHistoryService);
+    }
+
+    @Test
+    void authenticatedCompletionRejectsIncompleteSnapshotBeforeLookup() {
+        validRequest.setTotalCost(null);
+        assertThrows(IllegalArgumentException.class,
+                () -> adapter.createHistoryFromAuthenticatedJobCompletion(validRequest, completionActor()));
+        verifyNoInteractions(serviceHistoryService);
+    }
+
+    @Test
+    void authenticatedCompletionPropagatesMandatoryHistoryFailure() {
+        mockNoExistingHistory();
+        when(serviceHistoryService.recordHistoryFromAuthenticatedJobCompletion(
+                any(ServiceHistoryCreateRequest.class), eq(42L)))
+                .thenThrow(new IllegalStateException("synthetic audit failure"));
+        assertThrows(IllegalStateException.class,
+                () -> adapter.createHistoryFromAuthenticatedJobCompletion(validRequest, completionActor()));
+        verify(serviceHistoryService).findExistingHistoryByJobId(100L);
+        verify(serviceHistoryService).recordHistoryFromAuthenticatedJobCompletion(any(), eq(42L));
+        verifyNoMoreInteractions(serviceHistoryService);
+    }
+
+    @Test
+    void bothAuthenticatedCompletionEntrypointsRequireExistingTransaction() throws Exception {
+        var adapterTx = JobCompletionHistoryAdapter.class.getMethod(
+                "createHistoryFromAuthenticatedJobCompletion",
+                JobCompletionHistoryAdapter.JobCompletionRequest.class, AuditActor.class)
+                .getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+        var serviceTx = ServiceHistoryService.class.getMethod(
+                "recordHistoryFromAuthenticatedJobCompletion",
+                ServiceHistoryCreateRequest.class, Long.class)
+                .getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+        assertEquals(org.springframework.transaction.annotation.Propagation.MANDATORY, adapterTx.propagation());
+        assertEquals(org.springframework.transaction.annotation.Propagation.MANDATORY, serviceTx.propagation());
     }
 
     // =====================================================
