@@ -30,6 +30,7 @@ import com.richcomes.garage.employee.service.EmployeeService;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
@@ -63,6 +64,7 @@ class CashierPermissionPostgresIT {
     @Autowired CashierPermissionService grants;
     @Autowired UserAccountService staffAccounts;
     @Autowired AccessTokenService tokenService;
+    @Autowired PasswordEncoder passwords;
     @Autowired MockMvc mvc;
     @Autowired EmployeeService employeeService;
     @Autowired com.richcomes.garage.customer.repository.CustomerRepository customers;
@@ -157,6 +159,13 @@ class CashierPermissionPostgresIT {
                 .andExpect(status().isUnauthorized());
         assertTrue(currentDirectCodes(target).isEmpty());
         assertEquals(4, auditCount(target));
+
+        staffAccounts.disableAccount(target, fixture.ownerId());
+        var stillDisabled = accounts.findById(target).orElseThrow();
+        assertFalse(stillDisabled.isEnabled());
+        assertEquals(beforeSuspension + 1, stillDisabled.getCredentialVersion());
+        assertEquals(4, auditCount(target));
+
         staffAccounts.enableAccount(target);
         mvc.perform(get("/api/auth/me").header("Authorization", cashierBearer))
                 .andExpect(status().isUnauthorized());
@@ -205,7 +214,6 @@ class CashierPermissionPostgresIT {
         assertIsolatedPostgres();
         assertEquals(0L, accounts.countActiveOwners(), "Expected fresh isolated fixture");
         var owner = createOwnerFixture();
-        String ownerBearer = "Bearer " + tokenService.issue(owner.id()).accessToken();
         var employee = employees.saveAndFlush(staff("CASHIER", EmployeePosition.CASHIER));
         String username = uniqueUsername("lifecycle");
         String password = UUID.randomUUID().toString();
@@ -214,6 +222,14 @@ class CashierPermissionPostgresIT {
                 """.formatted(username, password);
         Long target = null;
         try {
+            String ownerPassword = UUID.randomUUID().toString();
+            sql.update("UPDATE garage.user_accounts SET password_hash = ? WHERE id = ?",
+                    passwords.encode(ownerPassword), owner.id());
+            String ownerUsername = accounts.findById(owner.id()).orElseThrow().getUsername();
+            String ownerBearer = loginBearer("""
+                    {"username":"%s","password":"%s"}
+                    """.formatted(ownerUsername, ownerPassword));
+
             mvc.perform(post("/api/accounts").header("Authorization", ownerBearer)
                             .contentType(MediaType.APPLICATION_JSON).content("""
                             {"employeeId":"%s","username":"%s","password":"%s","roleCodes":["CASHIER"]}
@@ -238,11 +254,7 @@ class CashierPermissionPostgresIT {
                     .andExpect(status().isBadRequest());
             mvc.perform(patch("/api/accounts/{id}/enable", target).header("Authorization", ownerBearer))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(true));
-            String response = mvc.perform(post("/api/auth/login")
-                            .contentType(MediaType.APPLICATION_JSON).content(login))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.accessToken").isString())
-                    .andReturn().getResponse().getContentAsString();
-            String bearer = "Bearer " + JsonPath.<String>read(response, "$.accessToken");
+            String bearer = loginBearer(login);
             mvc.perform(get("/api/accounts").header("Authorization", bearer))
                     .andExpect(status().isForbidden());
             mvc.perform(put("/api/accounts/{id}/roles", target).header("Authorization", ownerBearer)
@@ -267,15 +279,12 @@ class CashierPermissionPostgresIT {
                     .andExpect(status().isUnauthorized());
             assertEquals(1L, accounts.countActiveOwners());
             assertFalse(accounts.findById(target).orElseThrow().isEnabled());
+
             mvc.perform(patch("/api/accounts/{id}/enable", target).header("Authorization", ownerBearer))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(true));
             mvc.perform(get("/api/auth/me").header("Authorization", bearer))
                     .andExpect(status().isUnauthorized());
-            String newLogin = mvc.perform(post("/api/auth/login")
-                            .contentType(MediaType.APPLICATION_JSON).content(login))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.accessToken").isString())
-                    .andReturn().getResponse().getContentAsString();
-            String newBearer = "Bearer " + JsonPath.<String>read(newLogin, "$.accessToken");
+            String newBearer = loginBearer(login);
             mvc.perform(get("/api/auth/me").header("Authorization", newBearer))
                     .andExpect(status().isOk());
             mvc.perform(get("/api/accounts").header("Authorization", newBearer))
@@ -702,6 +711,14 @@ class CashierPermissionPostgresIT {
 
     private enum Removal { DISABLE, ROLE, EMPLOYEE }
     private record OwnerFixture(Long id, UUID employeeId) {}
+
+    private String loginBearer(String login) throws Exception {
+        String response = mvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON).content(login))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.accessToken").isString())
+                .andReturn().getResponse().getContentAsString();
+        return "Bearer " + JsonPath.<String>read(response, "$.accessToken");
+    }
 
     private void assertIsolatedPostgres() throws SQLException {
         try (var connection = dataSource.getConnection()) {
