@@ -15,6 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 
 import com.richcomes.garage.billing.dto.PaymentSummaryResponse;
 
@@ -126,21 +127,44 @@ public class PaymentService {
         return toResponse(payment);
     }
 
-    @Transactional(readOnly = true)
+    // Job Card closure must hold the parent Job Card write lock before calling this method.
+    // The invoice lock below then follows the shared Job Card -> Invoice lock order.
+    @Transactional
     public boolean hasFullyPaidInvoiceForJob(Long serviceJobId) {
         if (serviceJobId == null || serviceJobId <= 0
                 || serviceJobId > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("Service job ID must be a positive 32-bit integer");
         }
 
-        return invoiceRepository.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
-                        serviceJobId.intValue(), InvoiceStatus.CANCELLED)
-                .filter(invoice -> invoice.getStatus() == InvoiceStatus.PAID)
-                .map(invoice -> {
-                    BigDecimal paid = paymentRepository.sumAmountByInvoiceId(invoice.getId());
-                    return paid != null && paid.compareTo(invoice.getTotalAmount()) == 0;
-                })
-                .orElse(false);
+        List<Object[]> associations = invoiceRepository.findJobAssociations(
+                serviceJobId.intValue());
+        if (associations.size() != 1 || associations.get(0)[0] == null
+                || associations.get(0)[1] == null) {
+            return false;
+        }
+
+        Long customerId = ((Number) associations.get(0)[0]).longValue();
+        Long vehicleId = ((Number) associations.get(0)[1]).longValue();
+
+        List<Invoice> active = invoiceRepository.findActiveByJobForUpdate(
+                serviceJobId.intValue(), InvoiceStatus.CANCELLED);
+        if (active.size() != 1) {
+            return false;
+        }
+
+        Invoice invoice = active.get(0);
+        BigDecimal total = invoice.getTotalAmount();
+        if (!Objects.equals(invoice.getServiceJobId(), serviceJobId.intValue())
+                || !Objects.equals(invoice.getCustomerId(), customerId)
+                || !Objects.equals(invoice.getVehicleId(), vehicleId)
+                || invoice.getStatus() != InvoiceStatus.PAID
+                || invoice.getInvoiceNo() == null || invoice.getInvoiceNo().isBlank()
+                || total == null || total.signum() <= 0) {
+            return false;
+        }
+
+        BigDecimal paid = paymentRepository.sumAmountByInvoiceId(invoice.getId());
+        return paid != null && paid.compareTo(total) == 0;
     }
 
     @Transactional(readOnly = true)

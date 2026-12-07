@@ -249,6 +249,16 @@ public class InvoiceService {
                         "Invoice not found"
                 ));
 
+        // Zero-total settlement needs an approved reason and audit flow.
+        if (invoice.getStatus() == InvoiceStatus.DRAFT
+                && (invoice.getTotalAmount() == null
+                || invoice.getTotalAmount().signum() <= 0)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Invoice total must be positive for issuance"
+            );
+        }
+
         try {
             invoice.issue("INV-" + invoiceId);
         } catch (IllegalStateException exception) {

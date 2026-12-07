@@ -24,6 +24,25 @@ public interface InvoiceRepository extends
             InvoiceStatus status
     );
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT invoice FROM Invoice invoice
+            WHERE invoice.serviceJobId = :jobId
+              AND invoice.status <> :cancelled
+            ORDER BY invoice.id
+            """)
+    List<Invoice> findActiveByJobForUpdate(
+            @Param("jobId") Integer jobId,
+            @Param("cancelled") InvoiceStatus cancelled
+    );
+
+    @Query(value = """
+            SELECT customer_id, vehicle_id
+            FROM garage.service_jobs
+            WHERE id = :jobId
+            """, nativeQuery = true)
+    List<Object[]> findJobAssociations(@Param("jobId") Integer jobId);
+
     // =====================================================
     // F1 - AUTHORITATIVE INVOICE FOR SERVICE HISTORY
     // =====================================================

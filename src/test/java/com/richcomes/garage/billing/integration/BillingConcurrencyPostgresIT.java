@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -40,6 +41,8 @@ import java.sql.SQLException;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
+
 @SpringBootTest
 @ActiveProfiles("isolated-pg")
 @AutoConfigureMockMvc
@@ -49,6 +52,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         matches = "YES"
 )
 class BillingConcurrencyPostgresIT {
+
+    private static final AtomicInteger VEHICLE_SEQUENCE = new AtomicInteger();
 
     @Autowired
     DataSource dataSource;
@@ -71,6 +76,7 @@ class BillingConcurrencyPostgresIT {
         var job = new JobBillingDetails();
         job.setServiceJobId(fixture.jobId());
         job.setCustomerId(fixture.customerId());
+        job.setVehicleId(fixture.vehicleId());
         job.setJobStatus("COMPLETED");
         job.setItems(List.of(item));
         when(jobBillingAdapter.getBillingDetails(fixture.jobId())).thenReturn(job);
@@ -135,7 +141,7 @@ class BillingConcurrencyPostgresIT {
                 """, String.class, first, second));
     }
 
-    private record CompletedJob(long jobId, long customerId) {}
+    private record CompletedJob(long jobId, long customerId, long vehicleId) {}
 
     private CompletedJob createCompletedJob() {
         Long customerId = sql.queryForObject("""
@@ -143,19 +149,79 @@ class BillingConcurrencyPostgresIT {
                 VALUES ('COMPANY', 'Synthetic Billing Test', 'Test address', '0700000000', 'Test city')
                 RETURNING id
                 """, Long.class);
+        Long vehicleId = sql.queryForObject("""
+                INSERT INTO garage.vehicles (customer_id, vehicle_number, vehicle_type)
+                VALUES (?, ?, 'CAR') RETURNING id
+                """, Long.class, customerId,
+                String.format("BT-%04d", VEHICLE_SEQUENCE.incrementAndGet()));
         Integer jobId = sql.queryForObject("""
-                INSERT INTO garage.service_jobs (customer_id, status)
-                VALUES (?, 'COMPLETED') RETURNING id
-                """, Integer.class, customerId);
-        return new CompletedJob(jobId, customerId);
+                INSERT INTO garage.service_jobs (customer_id, vehicle_id, status)
+                VALUES (?, ?, 'COMPLETED') RETURNING id
+                """, Integer.class, customerId, vehicleId);
+        return new CompletedJob(jobId, customerId, vehicleId);
+    }
+
+    @Test
+    void verifiesJobSettlementOnlyAfterFullPaymentCommits() {
+        var fixture = createCompletedJob();
+        assertEquals(false, payments.hasFullyPaidInvoiceForJob(fixture.jobId()));
+
+        long invoiceId = createInvoice(fixture, "DRAFT");
+        invoices.issueInvoice(invoiceId);
+        pay(invoiceId, "40.00", "PARTIAL");
+        assertEquals(false, payments.hasFullyPaidInvoiceForJob(fixture.jobId()));
+
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            pay(invoiceId, "60.00", "FINAL");
+            status.setRollbackOnly();
+        });
+        assertEquals(false, payments.hasFullyPaidInvoiceForJob(fixture.jobId()));
+        assertPaymentState(invoiceId, "40.00", "ISSUED");
+
+        pay(invoiceId, "60.00", "FINAL");
+        assertEquals(true, payments.hasFullyPaidInvoiceForJob(fixture.jobId()));
+        assertEquals("PAID", sql.queryForObject(
+                "SELECT status FROM garage.sales_invoices WHERE id = ?",
+                String.class, invoiceId));
+    }
+
+    @Test
+    void rejectsDuplicateActiveInvoicesForJobClosure() {
+        var fixture = createCompletedJob();
+        long paidInvoice = createInvoice(fixture, "DRAFT");
+        invoices.issueInvoice(paidInvoice);
+        pay(paidInvoice, "100.00", "PAID-" + paidInvoice);
+        assertEquals(true, payments.hasFullyPaidInvoiceForJob(fixture.jobId()));
+
+        createInvoice(fixture, "DRAFT");
+        assertEquals(false, payments.hasFullyPaidInvoiceForJob(fixture.jobId()));
+    }
+
+    @Test
+    void rejectsInvoiceWithDifferentJobAssociations() {
+        var fixture = createCompletedJob();
+        long invoiceId = createInvoice(fixture, "DRAFT");
+        invoices.issueInvoice(invoiceId);
+        pay(invoiceId, "100.00", "PAID-" + invoiceId);
+        assertEquals(true, payments.hasFullyPaidInvoiceForJob(fixture.jobId()));
+
+        var other = createCompletedJob();
+        sql.update("UPDATE garage.sales_invoices SET customer_id = ? WHERE id = ?",
+                other.customerId(), invoiceId);
+        assertEquals(false, payments.hasFullyPaidInvoiceForJob(fixture.jobId()));
     }
 
     private long createInvoice(String status) {
-        var fixture = createCompletedJob();
+        return createInvoice(createCompletedJob(), status);
+    }
+
+    private long createInvoice(CompletedJob fixture, String status) {
         return sql.queryForObject("""
-                INSERT INTO garage.sales_invoices (service_job_id, customer_id, status, subtotal, total_amount)
-                VALUES (?, ?, ?, 100.00, 100.00) RETURNING id
-                """, Long.class, fixture.jobId(), fixture.customerId(), status);
+                INSERT INTO garage.sales_invoices
+                    (service_job_id, customer_id, vehicle_id, status, subtotal, total_amount)
+                VALUES (?, ?, ?, ?, 100.00, 100.00) RETURNING id
+                """, Long.class, fixture.jobId(), fixture.customerId(),
+                fixture.vehicleId(), status);
     }
 
     @Test
@@ -252,5 +318,29 @@ class BillingConcurrencyPostgresIT {
                     "Refusing Billing integration test outside disposable local PostgreSQL"
             );
         }
+    }
+
+    @Test
+    void blocksZeroTotalInvoiceIssuanceInPostgres() {
+        long id = createInvoice("DRAFT");
+        sql.update("""
+            UPDATE garage.sales_invoices
+            SET subtotal = 0, total_amount = 0
+            WHERE id = ?
+            """, id);
+
+        var failure = assertThrows(ResponseStatusException.class,
+                () -> invoices.issueInvoice(id));
+
+        assertEquals(409, failure.getStatusCode().value());
+        assertEquals("DRAFT", sql.queryForObject(
+                "SELECT status FROM garage.sales_invoices WHERE id = ?",
+                String.class, id));
+        assertNull(sql.queryForObject(
+                "SELECT invoice_no FROM garage.sales_invoices WHERE id = ?",
+                String.class, id));
+        assertEquals(0L, sql.queryForObject(
+                "SELECT count(*) FROM garage.payments WHERE invoice_id = ?",
+                Long.class, id));
     }
 }

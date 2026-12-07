@@ -26,11 +26,143 @@ import com.richcomes.garage.billing.dto.PaymentSummaryResponse;
 
 class PaymentServiceTest {
 
+    private PaymentService service(InvoiceRepository invoices, PaymentRepository payments) {
+        return new PaymentService(invoices, payments);
+    }
+
+    private PaymentService settlementService(
+            InvoiceRepository invoices, PaymentRepository payments) {
+        when(invoices.findJobAssociations(10)).thenReturn(
+                java.util.Collections.singletonList(new Object[]{20, 30}));
+        return new PaymentService(invoices, payments);
+    }
+
+    @Test
+    void returnsFalseWhenJobHasNoActiveInvoice() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        var service = settlementService(invoices, payments);
+
+        when(invoices.findActiveByJobForUpdate(10, InvoiceStatus.CANCELLED))
+                .thenReturn(List.of());
+
+        assertEquals(false, service.hasFullyPaidInvoiceForJob(10L));
+        verifyNoInteractions(payments);
+    }
+
+    @Test
+    void returnsFalseForAnIssuedInvoiceWithPartialPayment() {
+        assertSettlement(InvoiceStatus.ISSUED, "40.00", false);
+    }
+
+    @Test
+    void returnsTrueWhenPaidInvoiceMatchesRecordedPayments() {
+        assertSettlement(InvoiceStatus.PAID, "100.0", true);
+    }
+
+    @Test
+    void returnsFalseWhenPaidInvoiceDoesNotMatchRecordedPayments() {
+        assertSettlement(InvoiceStatus.PAID, "99.99", false);
+    }
+
+    private void assertSettlement(InvoiceStatus status, String paid, boolean expected) {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        var service = settlementService(invoices, payments);
+        Invoice invoice = mock(Invoice.class);
+        when(invoice.getStatus()).thenReturn(status);
+        when(invoice.getServiceJobId()).thenReturn(10);
+        when(invoice.getCustomerId()).thenReturn(20L);
+        when(invoice.getVehicleId()).thenReturn(30L);
+        when(invoice.getInvoiceNo()).thenReturn("INV-42");
+        when(invoices.findActiveByJobForUpdate(10, InvoiceStatus.CANCELLED))
+                .thenReturn(List.of(invoice));
+        when(invoice.getId()).thenReturn(42L);
+        when(invoice.getTotalAmount()).thenReturn(new BigDecimal("100.00"));
+        when(payments.sumAmountByInvoiceId(42L)).thenReturn(new BigDecimal(paid));
+
+        assertEquals(expected, service.hasFullyPaidInvoiceForJob(10L));
+    }
+
+    @Test
+    void rejectsDuplicateActiveInvoicesBeforeReconcilingPayments() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        var service = settlementService(invoices, payments);
+        when(invoices.findActiveByJobForUpdate(10, InvoiceStatus.CANCELLED))
+                .thenReturn(List.of(mock(Invoice.class), mock(Invoice.class)));
+
+        assertEquals(false, service.hasFullyPaidInvoiceForJob(10L));
+        verifyNoInteractions(payments);
+    }
+
+    @Test
+    void rejectsInvoiceWithDifferentCustomer() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        var service = settlementService(invoices, payments);
+        Invoice invoice = mock(Invoice.class);
+        when(invoice.getServiceJobId()).thenReturn(10);
+        when(invoice.getCustomerId()).thenReturn(99L);
+        when(invoices.findActiveByJobForUpdate(10, InvoiceStatus.CANCELLED))
+                .thenReturn(List.of(invoice));
+
+        assertEquals(false, service.hasFullyPaidInvoiceForJob(10L));
+        verifyNoInteractions(payments);
+    }
+
+    @Test
+    void rejectsInvoiceWithDifferentVehicle() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        var service = settlementService(invoices, payments);
+        Invoice invoice = mock(Invoice.class);
+        when(invoice.getServiceJobId()).thenReturn(10);
+        when(invoice.getCustomerId()).thenReturn(20L);
+        when(invoice.getVehicleId()).thenReturn(99L);
+        when(invoices.findActiveByJobForUpdate(10, InvoiceStatus.CANCELLED))
+                .thenReturn(List.of(invoice));
+
+        assertEquals(false, service.hasFullyPaidInvoiceForJob(10L));
+        verifyNoInteractions(payments);
+    }
+
+    @Test
+    void rejectsMissingJob() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        var service = new PaymentService(invoices, payments);
+        when(invoices.findJobAssociations(10)).thenReturn(List.of());
+
+        assertEquals(false, service.hasFullyPaidInvoiceForJob(10L));
+        verify(invoices, never()).findActiveByJobForUpdate(any(), any());
+        verifyNoInteractions(payments);
+    }
+
+    @Test
+    void rejectsZeroTotalUntilSettlementPolicyIsApproved() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        var service = settlementService(invoices, payments);
+        Invoice invoice = mock(Invoice.class);
+        when(invoice.getServiceJobId()).thenReturn(10);
+        when(invoice.getCustomerId()).thenReturn(20L);
+        when(invoice.getVehicleId()).thenReturn(30L);
+        when(invoice.getStatus()).thenReturn(InvoiceStatus.PAID);
+        when(invoice.getInvoiceNo()).thenReturn("INV-42");
+        when(invoice.getTotalAmount()).thenReturn(BigDecimal.ZERO);
+        when(invoices.findActiveByJobForUpdate(10, InvoiceStatus.CANCELLED))
+                .thenReturn(List.of(invoice));
+
+        assertEquals(false, service.hasFullyPaidInvoiceForJob(10L));
+        verifyNoInteractions(payments);
+    }
+
     @Test
     void recordsPartialPayment() {
         InvoiceRepository invoices = mock(InvoiceRepository.class);
         PaymentRepository payments = mock(PaymentRepository.class);
-        PaymentService service = new PaymentService(invoices, payments);
+        PaymentService service = service(invoices, payments);
 
         Invoice invoice = mock(Invoice.class);
         when(invoice.getId()).thenReturn(10L);
@@ -64,7 +196,7 @@ class PaymentServiceTest {
     void marksInvoicePaidWhenPaymentClosesBalance() {
         InvoiceRepository invoices = mock(InvoiceRepository.class);
         PaymentRepository payments = mock(PaymentRepository.class);
-        PaymentService service = new PaymentService(invoices, payments);
+        PaymentService service = service(invoices, payments);
 
         Invoice invoice = mock(Invoice.class);
         when(invoice.getId()).thenReturn(10L);
@@ -95,7 +227,7 @@ class PaymentServiceTest {
     void rejectsOverpayment() {
         InvoiceRepository invoices = mock(InvoiceRepository.class);
         PaymentRepository payments = mock(PaymentRepository.class);
-        PaymentService service = new PaymentService(invoices, payments);
+        PaymentService service = service(invoices, payments);
 
         Invoice invoice = mock(Invoice.class);
         when(invoice.getStatus()).thenReturn(InvoiceStatus.ISSUED);
@@ -122,7 +254,7 @@ class PaymentServiceTest {
     void returnsPaymentsForInvoice() {
         InvoiceRepository invoices = mock(InvoiceRepository.class);
         PaymentRepository payments = mock(PaymentRepository.class);
-        PaymentService service = new PaymentService(invoices, payments);
+        PaymentService service = service(invoices, payments);
 
         when(invoices.existsById(10L)).thenReturn(true);
 
@@ -146,7 +278,7 @@ class PaymentServiceTest {
     void rejectsPaymentForUnknownInvoice() {
         InvoiceRepository invoices = mock(InvoiceRepository.class);
         PaymentRepository payments = mock(PaymentRepository.class);
-        PaymentService service = new PaymentService(invoices, payments);
+        PaymentService service = service(invoices, payments);
 
         when(invoices.findByIdForUpdate(10L))
                 .thenReturn(Optional.empty());
@@ -168,7 +300,7 @@ class PaymentServiceTest {
     void rejectsPaymentForCancelledInvoice() {
         InvoiceRepository invoices = mock(InvoiceRepository.class);
         PaymentRepository payments = mock(PaymentRepository.class);
-        PaymentService service = new PaymentService(invoices, payments);
+        PaymentService service = service(invoices, payments);
 
         Invoice invoice = mock(Invoice.class);
         when(invoice.getStatus()).thenReturn(InvoiceStatus.CANCELLED);
@@ -192,7 +324,7 @@ class PaymentServiceTest {
     void rejectsPaymentForDraftInvoice() {
         InvoiceRepository invoices = mock(InvoiceRepository.class);
         PaymentRepository payments = mock(PaymentRepository.class);
-        PaymentService service = new PaymentService(invoices, payments);
+        PaymentService service = service(invoices, payments);
 
         Invoice invoice = mock(Invoice.class);
         when(invoice.getStatus()).thenReturn(InvoiceStatus.DRAFT);
@@ -216,7 +348,7 @@ class PaymentServiceTest {
     void rejectsZeroPayment() {
         InvoiceRepository invoices = mock(InvoiceRepository.class);
         PaymentRepository payments = mock(PaymentRepository.class);
-        PaymentService service = new PaymentService(invoices, payments);
+        PaymentService service = service(invoices, payments);
 
         PaymentCreateRequest request = new PaymentCreateRequest();
         request.setAmount(BigDecimal.ZERO);
@@ -235,7 +367,7 @@ class PaymentServiceTest {
     void returnsPartialPaymentSummary() {
         InvoiceRepository invoices = mock(InvoiceRepository.class);
         PaymentRepository payments = mock(PaymentRepository.class);
-        PaymentService service = new PaymentService(invoices, payments);
+        PaymentService service = service(invoices, payments);
 
         Invoice invoice = mock(Invoice.class);
         when(invoice.getId()).thenReturn(10L);
@@ -270,7 +402,7 @@ class PaymentServiceTest {
     void rejectsDuplicatePaymentReference() {
         InvoiceRepository invoices = mock(InvoiceRepository.class);
         PaymentRepository payments = mock(PaymentRepository.class);
-        PaymentService service = new PaymentService(invoices, payments);
+        PaymentService service = service(invoices, payments);
 
         Invoice invoice = mock(Invoice.class);
         when(invoice.getId()).thenReturn(10L);
