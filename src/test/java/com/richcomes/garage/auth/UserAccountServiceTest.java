@@ -164,6 +164,31 @@ class UserAccountServiceTest {
                 () -> service.createAccount(request(" CASHIER.ONE ", RAW_PASSWORD, Set.of("CASHIER"))));
         verifyNoInteractions(encoder);
     }
+    @Test
+    void disablingAnEnabledAccountRevokesTokensExactlyOnceBeforeReactivation() {
+        var account = existingAccount();
+        account.enable();
+
+        long previous = account.getCredentialVersion();
+
+        service.disableAccount(1L, 99L);
+
+        assertFalse(account.isEnabled());
+        assertEquals(previous + 1, account.getCredentialVersion());
+
+        service.disableAccount(1L, 99L);
+
+        assertEquals(previous + 1, account.getCredentialVersion());
+
+        service.enableAccount(1L);
+
+        assertTrue(account.isEnabled());
+        assertEquals(previous + 1, account.getCredentialVersion());
+
+        service.disableAccount(1L, 99L);
+
+        assertEquals(previous + 2, account.getCredentialVersion());
+    }
 
     @Test
     void rejectsUnknownRolesBeforeSaving() {
