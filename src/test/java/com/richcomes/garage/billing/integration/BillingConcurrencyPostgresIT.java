@@ -43,6 +43,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import com.richcomes.garage.billing.dto.PaymentSummaryResponse;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeoutException;
+
 @SpringBootTest
 @ActiveProfiles("isolated-pg")
 @AutoConfigureMockMvc
@@ -342,5 +346,62 @@ class BillingConcurrencyPostgresIT {
         assertEquals(0L, sql.queryForObject(
                 "SELECT count(*) FROM garage.payments WHERE invoice_id = ?",
                 Long.class, id));
+    }
+
+    @Test
+    void paymentSummaryWaitsForPaymentAndReturnsConsistentState() throws Exception {
+        long invoiceId = createInvoice("ISSUED");
+        var paymentWritten = new CountDownLatch(1);
+        var releasePayment = new CountDownLatch(1);
+        var readerStarted = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+
+        try {
+            var writer = executor.submit(() -> {
+                new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                    pay(invoiceId, "100.00", "SUMMARY-RACE");
+                    paymentWritten.countDown();
+
+                    try {
+                        assertTrue(releasePayment.await(10, TimeUnit.SECONDS));
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(exception);
+                    }
+                });
+            });
+
+            assertTrue(paymentWritten.await(10, TimeUnit.SECONDS));
+
+            var reader = executor.submit(() -> {
+                readerStarted.countDown();
+                return payments.getPaymentSummary(invoiceId);
+            });
+
+            assertTrue(readerStarted.await(10, TimeUnit.SECONDS));
+            assertThrows(
+                    TimeoutException.class,
+                    () -> reader.get(300, TimeUnit.MILLISECONDS)
+            );
+
+            releasePayment.countDown();
+            writer.get(10, TimeUnit.SECONDS);
+
+            PaymentSummaryResponse summary = reader.get(10, TimeUnit.SECONDS);
+            assertEquals(0, new BigDecimal("100.00")
+                    .compareTo(summary.getInvoiceTotal()));
+            assertEquals(0, new BigDecimal("100.00")
+                    .compareTo(summary.getPaidAmount()));
+            assertEquals(0, BigDecimal.ZERO
+                    .compareTo(summary.getOutstandingBalance()));
+            assertEquals(
+                    com.richcomes.garage.billing.enums.InvoiceStatus.PAID,
+                    summary.getInvoiceStatus()
+            );
+        } finally {
+            releasePayment.countDown();
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+        }
     }
 }

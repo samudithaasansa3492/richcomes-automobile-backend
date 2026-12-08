@@ -374,7 +374,7 @@ class PaymentServiceTest {
         when(invoice.getTotalAmount()).thenReturn(new BigDecimal("100.00"));
         when(invoice.getStatus()).thenReturn(InvoiceStatus.ISSUED);
 
-        when(invoices.findById(10L))
+        when(invoices.findByIdForUpdate(10L))
                 .thenReturn(Optional.of(invoice));
         when(payments.sumAmountByInvoiceId(10L))
                 .thenReturn(new BigDecimal("40.00"));
@@ -396,6 +396,8 @@ class PaymentServiceTest {
                 response.getOutstandingBalance()
         );
         assertEquals(InvoiceStatus.ISSUED, response.getInvoiceStatus());
+
+        verify(invoices).findByIdForUpdate(10L);
     }
 
     @Test

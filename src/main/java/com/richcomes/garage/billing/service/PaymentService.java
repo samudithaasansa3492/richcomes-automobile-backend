@@ -200,7 +200,7 @@ public class PaymentService {
         return response;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public PaymentSummaryResponse getPaymentSummary(Long invoiceId) {
         if (invoiceId == null || invoiceId <= 0) {
             throw new ResponseStatusException(
@@ -209,7 +209,7 @@ public class PaymentService {
             );
         }
 
-        Invoice invoice = invoiceRepository.findById(invoiceId)
+        Invoice invoice = invoiceRepository.findByIdForUpdate(invoiceId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Invoice not found"
