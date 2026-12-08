@@ -75,4 +75,44 @@ class InvoiceCalculationServiceTest {
 
         assertEquals(0, new BigDecimal("6500.00").compareTo(result));
     }
+
+    @Test
+    void roundsEachLineHalfUpBeforeSumming() {
+        InvoiceItemRequest first = new InvoiceItemRequest();
+        first.setQuantity(new BigDecimal("0.5"));
+        first.setUnitPrice(new BigDecimal("0.01"));
+
+        InvoiceItemRequest second = new InvoiceItemRequest();
+        second.setQuantity(new BigDecimal("0.5"));
+        second.setUnitPrice(new BigDecimal("0.01"));
+
+        assertEquals(
+                0,
+                new BigDecimal("0.02").compareTo(
+                        service.calculateSubtotal(List.of(first, second))
+                )
+        );
+    }
+
+    @Test
+    void rejectsExcessPricePrecision() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.calculateLineAmount(
+                        BigDecimal.ONE,
+                        new BigDecimal("1.001")
+                )
+        );
+    }
+
+    @Test
+    void rejectsLineAmountOverflow() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.calculateLineAmount(
+                        new BigDecimal("2"),
+                        new BigDecimal("99999999999999999.99")
+                )
+        );
+    }
 }
