@@ -61,6 +61,7 @@ class ServiceJobPartServiceImplTest {
         stockItem.setCurrentQuantity(new BigDecimal("10.000"));
         stockItem.setActive(true);
         stockItem.setUnit("L");
+        stockItem.setSellingPrice(new BigDecimal("1250.50"));
 
         job = new ServiceJob();
         job.setId(100L);
@@ -753,5 +754,135 @@ class ServiceJobPartServiceImplTest {
         verify(stockItemRepository, never()).saveAndFlush(any(StockItem.class));
         verify(storeStockBalanceRepository, never()).saveAndFlush(any(StoreStockBalance.class));
         verifyNoInteractions(transactionRepository);
+    }
+
+    @Test
+    void manipulatedClientPrices_ShouldPersistLockedCataloguePrice() {
+        mockAddPart();
+        mockConsistentBalances();
+        ServiceJobPartDTO request = createRequest(2.0);
+        request.setUnitPrice(new BigDecimal("0.01"));
+        request.setTotalAmount(new BigDecimal("0.02"));
+
+        ServiceJobPartDTO result = service.addJobPart(request);
+
+        ArgumentCaptor<ServiceJobPart> captor = ArgumentCaptor.forClass(ServiceJobPart.class);
+        verify(repository).saveAndFlush(captor.capture());
+        assertEquals(new BigDecimal("1250.50"), captor.getValue().getUnitPrice());
+        assertEquals(new BigDecimal("2501.00"), captor.getValue().getTotalAmount());
+        assertEquals(new BigDecimal("1250.50"), result.getUnitPrice());
+        assertEquals(new BigDecimal("2501.00"), result.getTotalAmount());
+        assertQuantity("8.000", stockItem.getCurrentQuantity());
+        assertQuantity("4.000", balance.getQuantity());
+    }
+
+    @Test
+    void absentClientPrices_ShouldStillCalculateServerTotal() {
+        mockAddPart();
+        mockConsistentBalances();
+        ServiceJobPartDTO result = service.addJobPart(createRequest(1.0));
+        assertEquals(new BigDecimal("1250.50"), result.getUnitPrice());
+        assertEquals(new BigDecimal("1250.50"), result.getTotalAmount());
+    }
+
+    @Test
+    void fractionalIssue_ShouldCalculateRoundedServerTotal() {
+        mockAddPart();
+        mockConsistentBalances();
+        ServiceJobPartDTO result = service.addJobPart(createRequest(2.375));
+        assertEquals(new BigDecimal("2969.94"), result.getTotalAmount());
+        assertQuantity("7.625", stockItem.getCurrentQuantity());
+        assertQuantity("3.625", balance.getQuantity());
+    }
+
+    @Test
+    void halfCentBoundary_ShouldRoundUp() {
+        stockItem.setSellingPrice(new BigDecimal("1.00"));
+        mockAddPart();
+        mockConsistentBalances();
+        ServiceJobPartDTO result = service.addJobPart(createRequest(0.005));
+        assertEquals(new BigDecimal("0.01"), result.getTotalAmount());
+        assertQuantity("9.995", stockItem.getCurrentQuantity());
+        assertQuantity("5.995", balance.getQuantity());
+    }
+
+    @Test
+    void cataloguePriceChange_ShouldNotRepricePreviouslyAcceptedPart() {
+        mockAddPart();
+        mockConsistentBalances();
+        service.addJobPart(createRequest(2.0));
+        ArgumentCaptor<ServiceJobPart> captor = ArgumentCaptor.forClass(ServiceJobPart.class);
+        verify(repository).saveAndFlush(captor.capture());
+        ServiceJobPart accepted = captor.getValue();
+        stockItem.setSellingPrice(new BigDecimal("9999.99"));
+        when(repository.findByServiceJobId(100L)).thenReturn(List.of(accepted));
+
+        ServiceJobPartDTO result = service.getPartsByJobId(100L).get(0);
+        assertEquals(new BigDecimal("1250.50"), result.getUnitPrice());
+        assertEquals(new BigDecimal("2501.00"), result.getTotalAmount());
+        verify(stockItemRepository, times(1)).findByIdForUpdate(1L);
+    }
+
+    private void mockPricingValidationLookups() {
+        mockJobLookup();
+        mockStockLookup();
+        mockStoreLookup();
+        when(storeStockBalanceRepository.findForUpdate(2L, 1L))
+                .thenReturn(Optional.of(balance));
+    }
+
+    private void assertPricingRejectedWithoutWrites(double quantity) {
+        BigDecimal globalBefore = stockItem.getCurrentQuantity();
+        BigDecimal storeBefore = balance.getQuantity();
+        assertStatus(400, () -> service.addJobPart(createRequest(quantity)));
+        assertEquals(globalBefore, stockItem.getCurrentQuantity());
+        assertEquals(storeBefore, balance.getQuantity());
+        verify(repository, never()).saveAndFlush(any(ServiceJobPart.class));
+        verify(stockItemRepository, never()).saveAndFlush(any(StockItem.class));
+        verify(storeStockBalanceRepository, never()).saveAndFlush(any(StoreStockBalance.class));
+        verifyNoInteractions(transactionRepository);
+    }
+
+    @Test
+    void missingCataloguePrice_ShouldRejectBeforeWrites() {
+        stockItem.setSellingPrice(null);
+        mockPricingValidationLookups();
+        mockConsistentBalances();
+        assertPricingRejectedWithoutWrites(1.0);
+    }
+
+    @Test
+    void negativeCataloguePrice_ShouldRejectBeforeWrites() {
+        stockItem.setSellingPrice(new BigDecimal("-1.00"));
+        mockPricingValidationLookups();
+        mockConsistentBalances();
+        assertPricingRejectedWithoutWrites(1.0);
+    }
+
+    @Test
+    void excessiveCataloguePricePrecision_ShouldRejectBeforeWrites() {
+        stockItem.setSellingPrice(new BigDecimal("1.001"));
+        mockPricingValidationLookups();
+        mockConsistentBalances();
+        assertPricingRejectedWithoutWrites(1.0);
+    }
+
+    @Test
+    void cataloguePriceOverflow_ShouldRejectBeforeWrites() {
+        stockItem.setSellingPrice(new BigDecimal("10000000000.00"));
+        mockPricingValidationLookups();
+        mockConsistentBalances();
+        assertPricingRejectedWithoutWrites(1.0);
+    }
+
+    @Test
+    void lineTotalOverflow_ShouldRejectBeforeWrites() {
+        stockItem.setSellingPrice(new BigDecimal("9999999999.99"));
+        stockItem.setCurrentQuantity(new BigDecimal("20000000.000"));
+        balance.setQuantity(new BigDecimal("20000000.000"));
+        mockPricingValidationLookups();
+        when(storeStockBalanceRepository.findByStockItemId(1L))
+                .thenReturn(List.of(balance));
+        assertPricingRejectedWithoutWrites(20000000.0);
     }
 }

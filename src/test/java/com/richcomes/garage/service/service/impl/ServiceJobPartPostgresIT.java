@@ -1134,4 +1134,173 @@ class ServiceJobPartPostgresIT {
             assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS));
         }
     }
+
+    private void assertPriceSnapshot(Long id, String name, String price, String total) {
+        sql.queryForObject("""
+                SELECT part_description_snapshot, unit_price, total_amount
+                FROM garage.service_job_parts WHERE id = ?
+                """, (rs, row) -> {
+            assertEquals(name, rs.getString(1));
+            assertEquals(new BigDecimal(price), rs.getBigDecimal(2));
+            assertEquals(new BigDecimal(total), rs.getBigDecimal(3));
+            return Boolean.TRUE;
+        }, id);
+    }
+
+    @Test
+    void manipulatedClientPricesAndDescriptionAreIgnored() {
+        var dto = request(firstJobId, 2);
+        dto.setUnitPrice(new BigDecimal("0.01"));
+        dto.setTotalAmount(new BigDecimal("-99.00"));
+        dto.setPartDescriptionSnapshot("Client supplied name");
+        var result = jobPartService.addJobPart(dto);
+        assertPriceSnapshot(result.getId(), "Synthetic engine oil", "1500.00", "3000.00");
+        assertEquals("Synthetic engine oil", result.getPartDescriptionSnapshot());
+        assertEquals(new BigDecimal("1500.00"), result.getUnitPrice());
+        assertEquals(new BigDecimal("3000.00"), result.getTotalAmount());
+        assertStock("8.000");
+        assertEquals(1, transactionCount("STOCK_OUT"));
+    }
+
+    @Test
+    void catalogueChangesDoNotRepriceExistingParts() {
+        var first = jobPartService.addJobPart(request(firstJobId, 2));
+        assertEquals(1, sql.update("""
+                UPDATE garage.stock_items SET item_name = 'Renamed oil', selling_price = 2000
+                WHERE id = ?
+                """, stockItemId));
+        var second = jobPartService.addJobPart(request(secondJobId, 1));
+        assertPriceSnapshot(first.getId(), "Synthetic engine oil", "1500.00", "3000.00");
+        assertPriceSnapshot(second.getId(), "Renamed oil", "2000.00", "2000.00");
+        var read = jobPartService.getPartsByJobId(firstJobId).getFirst();
+        assertEquals("Synthetic engine oil", read.getPartDescriptionSnapshot());
+        assertEquals(new BigDecimal("1500.00"), read.getUnitPrice());
+        assertEquals(new BigDecimal("3000.00"), read.getTotalAmount());
+        assertStock("7.000");
+        assertEquals(2, transactionCount("STOCK_OUT"));
+    }
+
+    @Test
+    void fractionalQuantityRoundsHalfUpInDatabase() {
+        assertEquals(1, sql.update("UPDATE garage.stock_items SET selling_price = 1 WHERE id = ?", stockItemId));
+        var result = jobPartService.addJobPart(request(firstJobId, 1.005));
+        assertPriceSnapshot(result.getId(), "Synthetic engine oil", "1.00", "1.01");
+        assertStock("8.995");
+        assertEquals(1, transactionCount("STOCK_OUT"));
+    }
+
+    @Test
+    void zeroSellingPriceRejectsWithoutWrites() {
+        assertEquals(1, sql.update("UPDATE garage.stock_items SET selling_price = 0 WHERE id = ?", stockItemId));
+        assertEquals(400, assertThrows(ResponseStatusException.class,
+                () -> jobPartService.addJobPart(request(firstJobId, 2))).getStatusCode().value());
+        assertStock("10.000");
+        assertEquals(0, partCount());
+        assertEquals(0, transactionCount("STOCK_OUT"));
+    }
+
+    @Test
+    void monetaryOverflowRejectsWithoutWrites() {
+        sql.update("""
+                UPDATE garage.stock_items SET current_quantity = 100000000,
+                    selling_price = 9999999999.99 WHERE id = ?
+                """, stockItemId);
+        sql.update("""
+                UPDATE garage.store_stock_balances SET quantity = 100000000
+                WHERE stock_item_id = ? AND store_location_id = ?
+                """, stockItemId, storeId);
+        assertEquals(400, assertThrows(ResponseStatusException.class,
+                () -> jobPartService.addJobPart(request(firstJobId, 100000000))).getStatusCode().value());
+        assertStock("100000000.000");
+        assertEquals(0, partCount());
+        assertEquals(0, transactionCount("STOCK_OUT"));
+    }
+
+    @Test
+    void snapshotAndStockRollbackWhenMovementFails() {
+        var existing = jobPartService.addJobPart(request(firstJobId, 1));
+        installFailureConstraint();
+        try {
+            var error = assertThrows(DataIntegrityViolationException.class,
+                    () -> jobPartService.addJobPart(request(secondJobId, 2)));
+            assertConstraintFailure(error);
+            assertStock("9.000");
+            assertEquals(1, partCount());
+            assertEquals(1, transactionCount("STOCK_OUT"));
+            assertPriceSnapshot(existing.getId(), "Synthetic engine oil", "1500.00", "1500.00");
+        } finally {
+            removeFailureConstraint();
+        }
+    }
+
+    @Test
+    void issueUsesCatalogueValuesCommittedByConcurrentWriter() throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<ServiceJobPartDTO> worker;
+            try (var blocker = openLockTestConnection();
+                 var observer = openLockTestConnection()) {
+                blocker.setAutoCommit(false);
+                int blockerPid;
+                try (var statement = blocker.createStatement();
+                     var rs = statement.executeQuery("SELECT pg_backend_pid()")) {
+                    assertTrue(rs.next());
+                    blockerPid = rs.getInt(1);
+                }
+                try {
+                    try (var update = blocker.prepareStatement("""
+                            UPDATE garage.stock_items SET selling_price = 1750.25,
+                                item_name = 'Concurrent catalogue name', version = version + 1
+                            WHERE id = ?
+                            """)) {
+                        update.setQueryTimeout(5);
+                        update.setLong(1, stockItemId);
+                        assertEquals(1, update.executeUpdate());
+                    }
+                    worker = executor.submit(() ->
+                            new TransactionTemplate(transactionManager).execute(status -> {
+                                sql.execute("SET LOCAL lock_timeout = '25s'");
+                                return jobPartService.addJobPart(request(firstJobId, 2));
+                            }));
+                    boolean blocked = false;
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+                    try (var statement = observer.prepareStatement("""
+                            SELECT EXISTS (
+                                SELECT 1 FROM pg_stat_activity a
+                                WHERE a.datname = current_database()
+                                  AND a.wait_event_type = 'Lock'
+                                  AND ? = ANY(pg_blocking_pids(a.pid))
+                            )
+                            """)) {
+                        statement.setQueryTimeout(3);
+                        statement.setInt(1, blockerPid);
+                        while (System.nanoTime() < deadline) {
+                            try (var rs = statement.executeQuery()) {
+                                assertTrue(rs.next());
+                                blocked = rs.getBoolean(1);
+                            }
+                            if (blocked || worker.isDone()) break;
+                            Thread.sleep(100);
+                        }
+                    }
+                    if (worker.isDone()) {
+                        worker.get();
+                        fail("Issue finished before catalogue writer released its lock");
+                    }
+                    assertTrue(blocked, "Expected issue to wait for catalogue writer");
+                    blocker.commit();
+                } finally {
+                    blocker.rollback();
+                }
+            }
+            var result = worker.get(30, TimeUnit.SECONDS);
+            assertPriceSnapshot(result.getId(), "Concurrent catalogue name", "1750.25", "3500.50");
+            assertStock("8.000");
+            assertEquals(1, partCount());
+            assertEquals(1, transactionCount("STOCK_OUT"));
+        } finally {
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS));
+        }
+    }
 }

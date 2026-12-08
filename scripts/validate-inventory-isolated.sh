@@ -294,7 +294,7 @@ diagnose_schema() {
 # 10. Run full-context integration tests
 # --------------------------------------------------
 
-echo "=== Full-context security tests plus PostgreSQL integration tests ==="
+echo "=== Dedicated Inventory PostgreSQL integration tests ==="
 
 if env -i \
     HOME="$HOME" \
@@ -327,8 +327,8 @@ if env -i \
 then
     mkdir -p target/inventory-pg-evidence
     cp "$ROOT/maven.log" target/inventory-pg-evidence/maven.log
-    grep -Eq 'Tests run: 18, Failures: 0, Errors: 0, Skipped: 0' "$ROOT/maven.log" || {
-        echo "FAIL: expected 18 executed PostgreSQL tests"; exit 1;
+    grep -Eq 'Tests run: 25, Failures: 0, Errors: 0, Skipped: 0' "$ROOT/maven.log" || {
+        echo "FAIL: expected 25 executed PostgreSQL tests"; exit 1;
     }
     grep -E 'Tests run:|BUILD SUCCESS' \
         "$ROOT/maven.log" | tail -n 12

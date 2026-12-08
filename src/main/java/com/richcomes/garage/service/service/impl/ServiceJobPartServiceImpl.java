@@ -16,6 +16,7 @@ import com.richcomes.garage.service.entity.ServiceJobPart;
 import com.richcomes.garage.service.repository.ServiceJobPartRepository;
 import com.richcomes.garage.service.repository.ServiceJobRepository;
 import com.richcomes.garage.service.service.ServiceJobPartService;
+import com.richcomes.garage.service.service.pricing.JobPartPricingCalculator;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -93,6 +94,7 @@ public class ServiceJobPartServiceImpl
             dto.setStoreLocationId(entity.getStoreLocation().getId());
         }
         dto.setQuantity(entity.getQuantity());
+        dto.setPartDescriptionSnapshot(entity.getPartDescriptionSnapshot());
         dto.setUnitPrice(entity.getUnitPrice());
         dto.setTotalAmount(entity.getTotalAmount());
 
@@ -341,13 +343,33 @@ public class ServiceJobPartServiceImpl
         BigDecimal storeAfter = storeBefore.subtract(quantity);
         BigDecimal after = before.subtract(quantity);
 
+        // Use the authoritative catalogue price while holding the stock item lock.
+        // Validate the monetary result before persisting any stock or job part changes.
+        JobPartPricingCalculator.PricingResult pricing;
+        try {
+            pricing = JobPartPricingCalculator.calculate(
+                    quantity, stockItem.getSellingPrice());
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
+        }
+
+        // Capture the invoice-facing item name under the same stock item lock.
+        String descriptionSnapshot = stockItem.getItemName();
+        if (descriptionSnapshot == null || descriptionSnapshot.isBlank()
+                || descriptionSnapshot.codePointCount(0, descriptionSnapshot.length()) > 150) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Stock item has an invalid description for billing");
+        }
+
         ServiceJobPart entity = new ServiceJobPart();
 
         entity.setServiceJob(job);
         entity.setPartId(jobPartDTO.getPartId());
         entity.setQuantity(jobPartDTO.getQuantity());
-        entity.setUnitPrice(jobPartDTO.getUnitPrice());
-        entity.setTotalAmount(jobPartDTO.getTotalAmount());
+        entity.setPartDescriptionSnapshot(descriptionSnapshot);
+        entity.setUnitPrice(pricing.unitPrice());
+        entity.setTotalAmount(pricing.totalAmount());
 
         entity.setStoreLocation(store);
         ServiceJobPart saved =

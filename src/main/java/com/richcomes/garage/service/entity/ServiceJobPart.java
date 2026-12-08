@@ -1,4 +1,3 @@
-
 package com.richcomes.garage.service.entity;
 
 import com.richcomes.garage.inventory.store.entity.StoreLocation;
@@ -29,10 +28,14 @@ public class ServiceJobPart {
     // Keep Double for compatibility with Member 3's code.
     private Double quantity;
 
-    @Column(name = "unit_price")
+    // Nullable for legacy rows; never invent historical descriptions.
+    @Column(name = "part_description_snapshot", length = 150, updatable = false)
+    private String partDescriptionSnapshot;
+
+    @Column(name = "unit_price", updatable = false)
     private BigDecimal unitPrice;
 
-    @Column(name = "total_amount")
+    @Column(name = "total_amount", updatable = false)
     private BigDecimal totalAmount;
 
     public ServiceJobPart() {
@@ -92,5 +95,12 @@ public class ServiceJobPart {
 
     public void setTotalAmount(BigDecimal totalAmount) {
         this.totalAmount = totalAmount;
+    }
+    public String getPartDescriptionSnapshot() {
+        return partDescriptionSnapshot;
+    }
+
+    public void setPartDescriptionSnapshot(String partDescriptionSnapshot) {
+        this.partDescriptionSnapshot = partDescriptionSnapshot;
     }
 }

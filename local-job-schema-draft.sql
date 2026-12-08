@@ -31,4 +31,9 @@ ALTER TABLE garage.service_jobs
     ADD CONSTRAINT uk_service_jobs_job_no
         UNIQUE (job_no);
 
+-- Unversioned pricing proposal for disposable testing only.
+-- Legacy descriptions remain NULL; do not reconstruct historical values.
+ALTER TABLE garage.service_job_parts
+    ADD COLUMN IF NOT EXISTS part_description_snapshot VARCHAR(150);
+
 COMMIT;

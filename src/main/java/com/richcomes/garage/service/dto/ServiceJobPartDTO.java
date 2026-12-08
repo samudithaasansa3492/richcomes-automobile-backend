@@ -1,4 +1,3 @@
-
 package com.richcomes.garage.service.dto;
 
 import java.math.BigDecimal;
@@ -14,6 +13,8 @@ public class ServiceJobPartDTO {
 
     // Keep Double for compatibility with Member 3's existing code.
     private Double quantity;
+
+    private String partDescriptionSnapshot;
 
     private BigDecimal unitPrice;
     private BigDecimal totalAmount;
@@ -75,5 +76,12 @@ public class ServiceJobPartDTO {
 
     public void setTotalAmount(BigDecimal totalAmount) {
         this.totalAmount = totalAmount;
+    }
+    public String getPartDescriptionSnapshot() {
+        return partDescriptionSnapshot;
+    }
+
+    public void setPartDescriptionSnapshot(String partDescriptionSnapshot) {
+        this.partDescriptionSnapshot = partDescriptionSnapshot;
     }
 }
