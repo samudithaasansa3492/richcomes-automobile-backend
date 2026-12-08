@@ -29,7 +29,7 @@ public class ServiceJobPart {
     private Double quantity;
 
     // Nullable for legacy rows; never invent historical descriptions.
-    @Column(name = "part_description_snapshot", length = 150, updatable = false)
+    @Column(name = "part_description_snapshot", length = 255, updatable = false)
     private String partDescriptionSnapshot;
 
     @Column(name = "unit_price", updatable = false)

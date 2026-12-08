@@ -357,7 +357,7 @@ public class ServiceJobPartServiceImpl
         // Capture the invoice-facing item name under the same stock item lock.
         String descriptionSnapshot = stockItem.getItemName();
         if (descriptionSnapshot == null || descriptionSnapshot.isBlank()
-                || descriptionSnapshot.codePointCount(0, descriptionSnapshot.length()) > 150) {
+                || descriptionSnapshot.codePointCount(0, descriptionSnapshot.length()) > 255) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Stock item has an invalid description for billing");
         }

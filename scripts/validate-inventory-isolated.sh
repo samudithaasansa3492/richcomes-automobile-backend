@@ -327,8 +327,8 @@ if env -i \
 then
     mkdir -p target/inventory-pg-evidence
     cp "$ROOT/maven.log" target/inventory-pg-evidence/maven.log
-    grep -Eq 'Tests run: 25, Failures: 0, Errors: 0, Skipped: 0' "$ROOT/maven.log" || {
-        echo "FAIL: expected 25 executed PostgreSQL tests"; exit 1;
+    grep -Eq 'Tests run: 26, Failures: 0, Errors: 0, Skipped: 0' "$ROOT/maven.log" || {
+        echo "FAIL: expected 26 executed PostgreSQL tests"; exit 1;
     }
     grep -E 'Tests run:|BUILD SUCCESS' \
         "$ROOT/maven.log" | tail -n 12

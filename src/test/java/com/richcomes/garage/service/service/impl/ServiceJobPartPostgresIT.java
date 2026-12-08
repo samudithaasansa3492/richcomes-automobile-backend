@@ -1303,4 +1303,28 @@ class ServiceJobPartPostgresIT {
             assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS));
         }
     }
+    @Test
+    void partDescriptionSnapshotColumnSupports255Characters() {
+
+        Integer length = sql.queryForObject("""
+            SELECT character_maximum_length
+            FROM information_schema.columns
+            WHERE table_schema = 'garage'
+              AND table_name = 'service_job_parts'
+              AND column_name = 'part_description_snapshot'
+            """, Integer.class);
+
+        assertEquals(255, length);
+
+        String nullable = sql.queryForObject("""
+            SELECT is_nullable
+            FROM information_schema.columns
+            WHERE table_schema = 'garage'
+              AND table_name = 'service_job_parts'
+              AND column_name = 'part_description_snapshot'
+            """, String.class);
+
+        assertEquals("YES", nullable);
+    }
+
 }

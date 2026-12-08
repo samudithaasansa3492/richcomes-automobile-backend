@@ -885,4 +885,76 @@ class ServiceJobPartServiceImplTest {
                 .thenReturn(List.of(balance));
         assertPricingRejectedWithoutWrites(20000000.0);
     }
+    @Test
+    void acceptsDescriptionSnapshotWith255Characters() {
+
+        String description = "A".repeat(255);
+
+        stockItem.setItemName(description);
+        stockItem.setSellingPrice(new BigDecimal("1500.00"));
+
+        mockAddPart();
+
+        balance.setQuantity(new BigDecimal("10.000"));
+
+        when(storeStockBalanceRepository.findByStockItemId(1L))
+                .thenReturn(List.of(balance));
+
+        var result = service.addJobPart(createRequest(1.0));
+
+        assertEquals(description, result.getPartDescriptionSnapshot());
+    }
+
+    @Test
+    void rejectsDescriptionSnapshotWith256Characters() {
+
+        assertInvalidDescriptionSnapshot("A".repeat(256));
+    }
+
+    @Test
+    void rejectsMissingDescriptionSnapshot() {
+
+        assertInvalidDescriptionSnapshot(null);
+    }
+
+    @Test
+    void rejectsBlankDescriptionSnapshot() {
+
+        assertInvalidDescriptionSnapshot("   ");
+    }
+
+    private void assertInvalidDescriptionSnapshot(String description) {
+
+        stockItem.setItemName(description);
+        stockItem.setSellingPrice(new BigDecimal("1500.00"));
+
+        balance.setQuantity(new BigDecimal("10.000"));
+
+        mockJobLookup();
+        mockStockLookup();
+        mockStoreLookup();
+
+        when(storeStockBalanceRepository.findForUpdate(2L, 1L))
+                .thenReturn(Optional.of(balance));
+
+        when(storeStockBalanceRepository.findByStockItemId(1L))
+                .thenReturn(List.of(balance));
+
+        var error = assertThrows(
+                ResponseStatusException.class,
+                () -> service.addJobPart(createRequest(1.0))
+        );
+
+        assertEquals(409, error.getStatusCode().value());
+
+        assertEquals(
+                "Stock item has an invalid description for billing",
+                error.getReason()
+        );
+
+        assertQuantity("10.000", stockItem.getCurrentQuantity());
+        assertQuantity("10.000", balance.getQuantity());
+
+        verifyNoInteractions(repository, transactionRepository);
+    }
 }
