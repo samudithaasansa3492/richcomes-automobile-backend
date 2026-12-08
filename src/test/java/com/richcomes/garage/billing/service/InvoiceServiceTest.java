@@ -24,6 +24,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import static org.mockito.Mockito.doThrow;
+
 class InvoiceServiceTest {
 
     @Test
@@ -57,6 +59,7 @@ class InvoiceServiceTest {
         when(existing.getTotalAmount())
                 .thenReturn(new BigDecimal("2500.00"));
 
+        when(invoices.lockServiceJobForDraftCreation(10)).thenReturn(Optional.of(10));
         when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
                 10,
                 InvoiceStatus.CANCELLED
@@ -101,8 +104,10 @@ class InvoiceServiceTest {
         job.setServiceJobId(10L);
         job.setCustomerId(2L);
         job.setVehicleId(3L);
+        job.setJobStatus("COMPLETED");
         job.setItems(List.of(line));
 
+        when(invoices.lockServiceJobForDraftCreation(10)).thenReturn(Optional.of(10));
         when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
                 10,
                 InvoiceStatus.CANCELLED
@@ -126,8 +131,10 @@ class InvoiceServiceTest {
 
         assertEquals(
                 0,
-                new BigDecimal("1500.00").compareTo(response.getSubtotal())
+                new BigDecimal("1500.00")
+                        .compareTo(response.getSubtotal())
         );
+
         assertEquals(
                 0,
                 new BigDecimal("1500.00")
@@ -136,6 +143,166 @@ class InvoiceServiceTest {
 
         verify(invoices).save(any(Invoice.class));
         verify(invoiceItems).saveAll(anyList());
+    }
+
+    @Test
+    void rejectsDraftCreationForPendingJob() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems =
+                mock(InvoiceItemRepository.class);
+
+        InvoiceService service = new InvoiceService(
+                adapter,
+                new InvoiceCalculationService(),
+                invoices,
+                invoiceItems
+        );
+
+        JobBillingDetails job = new JobBillingDetails();
+        job.setServiceJobId(10L);
+        job.setCustomerId(2L);
+        job.setVehicleId(3L);
+        job.setJobStatus("PENDING");
+        job.setItems(List.of());
+
+        when(invoices.lockServiceJobForDraftCreation(10)).thenReturn(Optional.of(10));
+        when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
+                10,
+                InvoiceStatus.CANCELLED
+        )).thenReturn(Optional.empty());
+
+        when(adapter.getBillingDetails(10L)).thenReturn(job);
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.createDraft(10L)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+
+        verify(invoices, never()).save(any(Invoice.class));
+        verify(invoiceItems, never()).saveAll(anyList());
+    }
+
+    @Test
+    void rejectsDraftCreationForInprogressJob() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems =
+                mock(InvoiceItemRepository.class);
+
+        InvoiceService service = new InvoiceService(
+                adapter,
+                new InvoiceCalculationService(),
+                invoices,
+                invoiceItems
+        );
+
+        JobBillingDetails job = new JobBillingDetails();
+        job.setServiceJobId(10L);
+        job.setCustomerId(2L);
+        job.setVehicleId(3L);
+        job.setJobStatus("IN_PROGRESS");
+        job.setItems(List.of());
+
+        when(invoices.lockServiceJobForDraftCreation(10)).thenReturn(Optional.of(10));
+        when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
+                10,
+                InvoiceStatus.CANCELLED
+        )).thenReturn(Optional.empty());
+
+        when(adapter.getBillingDetails(10L)).thenReturn(job);
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.createDraft(10L)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+
+        verify(invoices, never()).save(any(Invoice.class));
+        verify(invoiceItems, never()).saveAll(anyList());
+    }
+
+    @Test
+    void rejectsDraftCreationForCancelledJob() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems =
+                mock(InvoiceItemRepository.class);
+
+        InvoiceService service = new InvoiceService(
+                adapter,
+                new InvoiceCalculationService(),
+                invoices,
+                invoiceItems
+        );
+
+        JobBillingDetails job = new JobBillingDetails();
+        job.setServiceJobId(10L);
+        job.setCustomerId(2L);
+        job.setVehicleId(3L);
+        job.setJobStatus("CANCELLED");
+        job.setItems(List.of());
+
+        when(invoices.lockServiceJobForDraftCreation(10)).thenReturn(Optional.of(10));
+        when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
+                10,
+                InvoiceStatus.CANCELLED
+        )).thenReturn(Optional.empty());
+
+        when(adapter.getBillingDetails(10L)).thenReturn(job);
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.createDraft(10L)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+
+        verify(invoices, never()).save(any(Invoice.class));
+        verify(invoiceItems, never()).saveAll(anyList());
+    }
+
+    @Test
+    void rejectsDraftCreationForClosedJob() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems =
+                mock(InvoiceItemRepository.class);
+
+        InvoiceService service = new InvoiceService(
+                adapter,
+                new InvoiceCalculationService(),
+                invoices,
+                invoiceItems
+        );
+
+        JobBillingDetails job = new JobBillingDetails();
+        job.setServiceJobId(10L);
+        job.setCustomerId(2L);
+        job.setVehicleId(3L);
+        job.setJobStatus("CLOSED");
+        job.setItems(List.of());
+
+        when(invoices.lockServiceJobForDraftCreation(10)).thenReturn(Optional.of(10));
+        when(invoices.findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
+                10,
+                InvoiceStatus.CANCELLED
+        )).thenReturn(Optional.empty());
+
+        when(adapter.getBillingDetails(10L)).thenReturn(job);
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.createDraft(10L)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+
+        verify(invoices, never()).save(any(Invoice.class));
+        verify(invoiceItems, never()).saveAll(anyList());
     }
 
     @Test
@@ -186,6 +353,258 @@ class InvoiceServiceTest {
         assertEquals(HttpStatus.BAD_REQUEST, invalidCustomer.getStatusCode());
         assertEquals(HttpStatus.BAD_REQUEST, invalidJob.getStatusCode());
 
+        verifyNoInteractions(invoices, invoiceItems, adapter);
+    }
+
+    @Test
+    void issuesDraftInvoice() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems =
+                mock(InvoiceItemRepository.class);
+
+        InvoiceService service = new InvoiceService(
+                adapter,
+                new InvoiceCalculationService(),
+                invoices,
+                invoiceItems
+        );
+
+        Invoice invoice = new Invoice(
+                10,
+                2L,
+                3L,
+                LocalDateTime.now(),
+                new BigDecimal("100.00")
+        );
+
+        when(invoices.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(invoice));
+        when(invoiceItems.findByInvoice_IdOrderByIdAsc(1L))
+                .thenReturn(List.of());
+        when(invoices.save(invoice)).thenReturn(invoice);
+
+        InvoiceResponse response = service.issueInvoice(1L);
+
+        assertEquals(InvoiceStatus.ISSUED, response.getStatus());
+        assertEquals("INV-1", response.getInvoiceNo());
+        verify(invoices).save(invoice);
+    }
+
+    @Test
+    void blocksZeroTotalDraftIssuanceUntilSettlementPolicyIsApproved() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems = mock(InvoiceItemRepository.class);
+        InvoiceService service = new InvoiceService(
+                adapter, new InvoiceCalculationService(), invoices, invoiceItems);
+        Invoice invoice = new Invoice(
+                10, 2L, 3L, LocalDateTime.now(), BigDecimal.ZERO);
+        when(invoices.findByIdForUpdate(1L)).thenReturn(Optional.of(invoice));
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.issueInvoice(1L));
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        assertEquals(InvoiceStatus.DRAFT, invoice.getStatus());
+        assertEquals(null, invoice.getInvoiceNo());
+        verify(invoices, never()).save(any(Invoice.class));
+        verifyNoInteractions(invoiceItems);
+    }
+
+    @Test
+    void rejectsIssuingAlreadyIssuedInvoice() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems =
+                mock(InvoiceItemRepository.class);
+
+        InvoiceService service = new InvoiceService(
+                adapter,
+                new InvoiceCalculationService(),
+                invoices,
+                invoiceItems
+        );
+
+        Invoice invoice = mock(Invoice.class);
+
+        when(invoices.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(invoice));
+
+        doThrow(new IllegalStateException(
+                "Only draft invoices can be issued"
+        )).when(invoice).issue("INV-1");
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.issueInvoice(1L)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        verify(invoices, never()).save(any(Invoice.class));
+    }
+
+    @Test
+    void rejectsIssuingUnknownInvoice() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems =
+                mock(InvoiceItemRepository.class);
+
+        InvoiceService service = new InvoiceService(
+                adapter,
+                new InvoiceCalculationService(),
+                invoices,
+                invoiceItems
+        );
+
+        when(invoices.findByIdForUpdate(1L))
+                .thenReturn(Optional.empty());
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.issueInvoice(1L)
+        );
+
+        assertEquals(HttpStatus.NOT_FOUND, exception.getStatusCode());
+        verify(invoices, never()).save(any(Invoice.class));
+    }
+
+    @Test
+    void rejectsInvalidInvoiceIdWhenIssuing() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems =
+                mock(InvoiceItemRepository.class);
+
+        InvoiceService service = new InvoiceService(
+                adapter,
+                new InvoiceCalculationService(),
+                invoices,
+                invoiceItems
+        );
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.issueInvoice(0L)
+        );
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+        verifyNoInteractions(invoices, invoiceItems, adapter);
+    }
+
+    @Test
+    void cancelsDraftInvoice() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems =
+                mock(InvoiceItemRepository.class);
+
+        InvoiceService service = new InvoiceService(
+                adapter,
+                new InvoiceCalculationService(),
+                invoices,
+                invoiceItems
+        );
+
+        Invoice invoice = new Invoice(
+                10,
+                2L,
+                3L,
+                LocalDateTime.now(),
+                new BigDecimal("100.00")
+        );
+
+        when(invoices.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(invoice));
+        when(invoices.save(invoice)).thenReturn(invoice);
+        when(invoiceItems.findByInvoice_IdOrderByIdAsc(1L))
+                .thenReturn(List.of());
+
+        InvoiceResponse response = service.cancelInvoice(1L);
+
+        assertEquals(InvoiceStatus.CANCELLED, response.getStatus());
+        verify(invoices).save(invoice);
+    }
+
+    @Test
+    void rejectsCancellingIssuedInvoice() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems =
+                mock(InvoiceItemRepository.class);
+
+        InvoiceService service = new InvoiceService(
+                adapter,
+                new InvoiceCalculationService(),
+                invoices,
+                invoiceItems
+        );
+
+        Invoice invoice = mock(Invoice.class);
+        when(invoices.findByIdForUpdate(1L))
+                .thenReturn(Optional.of(invoice));
+
+        doThrow(new IllegalStateException(
+                "Only draft invoices can be cancelled"
+        )).when(invoice).cancel();
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.cancelInvoice(1L)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        verify(invoices, never()).save(any(Invoice.class));
+    }
+
+    @Test
+    void rejectsCancellingUnknownInvoice() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems =
+                mock(InvoiceItemRepository.class);
+
+        InvoiceService service = new InvoiceService(
+                adapter,
+                new InvoiceCalculationService(),
+                invoices,
+                invoiceItems
+        );
+
+        when(invoices.findByIdForUpdate(1L))
+                .thenReturn(Optional.empty());
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.cancelInvoice(1L)
+        );
+
+        assertEquals(HttpStatus.NOT_FOUND, exception.getStatusCode());
+        verify(invoices, never()).save(any(Invoice.class));
+    }
+
+    @Test
+    void rejectsInvalidInvoiceIdWhenCancelling() {
+        JobBillingAdapter adapter = mock(JobBillingAdapter.class);
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        InvoiceItemRepository invoiceItems =
+                mock(InvoiceItemRepository.class);
+
+        InvoiceService service = new InvoiceService(
+                adapter,
+                new InvoiceCalculationService(),
+                invoices,
+                invoiceItems
+        );
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.cancelInvoice(0L)
+        );
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
         verifyNoInteractions(invoices, invoiceItems, adapter);
     }
 }
