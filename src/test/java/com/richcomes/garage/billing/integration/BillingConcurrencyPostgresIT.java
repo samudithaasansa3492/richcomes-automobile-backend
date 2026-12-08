@@ -47,6 +47,10 @@ import com.richcomes.garage.billing.dto.PaymentSummaryResponse;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeoutException;
 
+import com.richcomes.garage.report.integration.BillingReportAdapter;
+import com.richcomes.garage.report.service.ReportDateRangeResolver;
+import java.time.LocalDate;
+
 @SpringBootTest
 @ActiveProfiles("isolated-pg")
 @AutoConfigureMockMvc
@@ -67,6 +71,8 @@ class BillingConcurrencyPostgresIT {
     @Autowired InvoiceService invoices;
     @Autowired PlatformTransactionManager transactions;
     @MockitoBean JobBillingAdapter jobBillingAdapter;
+
+    @Autowired BillingReportAdapter billingReports;
 
     @Test
     void concurrentDraftCreationPersistsOnlyOneActiveInvoice() throws Exception {
@@ -403,5 +409,35 @@ class BillingConcurrencyPostgresIT {
             executor.shutdownNow();
             assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
         }
+    }
+
+    @Test
+    void issuedInvoiceAndPaymentsAppearInFinancialReportTotals() {
+        var window = new ReportDateRangeResolver.DateWindow(
+                LocalDate.now().minusDays(1),
+                LocalDate.now().plusDays(1)
+        );
+
+        BigDecimal invoicedBefore = billingReports.getTotalInvoicedAmount(window);
+        BigDecimal paymentsBefore = billingReports.getPaymentsReceived(window);
+        long countBefore = billingReports.getInvoiceCount(window);
+
+        long invoiceId = createInvoice("DRAFT");
+        assertEquals(countBefore, billingReports.getInvoiceCount(window));
+
+        invoices.issueInvoice(invoiceId);
+        assertEquals(countBefore + 1, billingReports.getInvoiceCount(window));
+        assertEquals(0, invoicedBefore.add(new BigDecimal("100.00"))
+                .compareTo(billingReports.getTotalInvoicedAmount(window)));
+
+        pay(invoiceId, "40.00", "REPORT-PARTIAL-" + invoiceId);
+        assertEquals(0, paymentsBefore.add(new BigDecimal("40.00"))
+                .compareTo(billingReports.getPaymentsReceived(window)));
+
+        pay(invoiceId, "60.00", "REPORT-FINAL-" + invoiceId);
+        assertEquals(0, paymentsBefore.add(new BigDecimal("100.00"))
+                .compareTo(billingReports.getPaymentsReceived(window)));
+        assertEquals(0, invoicedBefore.add(new BigDecimal("100.00"))
+                .compareTo(billingReports.getTotalInvoicedAmount(window)));
     }
 }
