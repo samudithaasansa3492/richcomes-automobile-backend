@@ -1,5 +1,14 @@
 package com.richcomes.garage.service.service.impl;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import com.richcomes.garage.service.dto.ServiceJobPartDTO;
 import com.richcomes.garage.service.service.ServiceJobPartService;
 import org.junit.jupiter.api.BeforeAll;
@@ -1326,5 +1335,251 @@ class ServiceJobPartPostgresIT {
 
         assertEquals("YES", nullable);
     }
+    @Autowired
+    private WebApplicationContext demoWebContext;
 
+    @Test
+    void demoEngineOilIssuanceThroughHttpApi() throws Exception {
+
+        verifyDemoIssuance(
+                "Engine Oil",
+                "L",
+                "20.000",
+                4,
+                "16.000",
+                "1500.00",
+                "6000.00"
+        );
+    }
+
+    @Test
+    void demoOilFilterIssuanceThroughHttpApi() throws Exception {
+
+        verifyDemoIssuance(
+                "Oil Filter",
+                "PCS",
+                "10.000",
+                1,
+                "9.000",
+                "1250.00",
+                "1250.00"
+        );
+    }
+
+    private void verifyDemoIssuance(
+            String name,
+            String unit,
+            String initial,
+            int issued,
+            String remaining,
+            String price,
+            String expectedTotal
+    ) throws Exception {
+
+        assertIsolatedDatabase();
+
+        // Prepare synthetic stock in disposable PostgreSQL.
+        new TransactionTemplate(transactionManager)
+                .executeWithoutResult(status -> {
+
+                    assertEquals(1, sql.update("""
+                        UPDATE garage.stock_items
+                        SET item_name = ?,
+                            unit = ?,
+                            current_quantity = ?,
+                            selling_price = ?
+                        WHERE id = ?
+                        """,
+                            name,
+                            unit,
+                            new BigDecimal(initial),
+                            new BigDecimal(price),
+                            stockItemId));
+
+                    assertEquals(1, sql.update("""
+                        UPDATE garage.store_stock_balances
+                        SET quantity = ?
+                        WHERE stock_item_id = ?
+                          AND store_location_id = ?
+                        """,
+                            new BigDecimal(initial),
+                            stockItemId,
+                            storeId));
+                });
+
+        MockMvc mvc = MockMvcBuilders
+                .webAppContextSetup(demoWebContext)
+                .apply(springSecurity())
+                .build();
+
+        var staff = user("synthetic-demo-staff")
+                .authorities(
+                        new SimpleGrantedAuthority("inventory:read"),
+                        new SimpleGrantedAuthority("service:create"),
+                        new SimpleGrantedAuthority("service:read")
+                );
+
+        String itemUrl = "/api/inventory/items/" + stockItemId;
+
+        String storeUrl =
+                "/api/inventory/stores/" + storeId + "/stock";
+
+        String requestBody = """
+            {
+                "serviceJobId": %d,
+                "partId": %d,
+                "storeLocationId": %d,
+                "quantity": %d,
+                "unitPrice": 1,
+                "totalAmount": 1,
+                "partDescriptionSnapshot": "Client supplied value"
+            }
+            """.formatted(
+                firstJobId,
+                stockItemId,
+                storeId,
+                issued
+        );
+
+        assertStock(initial);
+        assertEquals(0, partCount());
+        assertEquals(0, transactionCount("STOCK_OUT"));
+
+        // Reject requests without authentication.
+        mvc.perform(post("/api/service-job-parts")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isUnauthorized());
+
+        // Reject staff without service:create permission.
+        mvc.perform(post("/api/service-job-parts")
+                        .with(user("synthetic-read-only")
+                                .authorities(new SimpleGrantedAuthority(
+                                        "inventory:read")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isForbidden());
+
+        assertStock(initial);
+        assertEquals(0, partCount());
+
+        // Read actual initial stock through the API.
+        String beforeGlobal = mvc.perform(
+                        get(itemUrl).with(staff))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentQuantity")
+                        .value(Double.parseDouble(initial)))
+                .andReturn().getResponse().getContentAsString();
+
+        String beforeStore = mvc.perform(
+                        get(storeUrl).with(staff))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].availableQuantity")
+                        .value(Double.parseDouble(initial)))
+                .andReturn().getResponse().getContentAsString();
+
+        // Issue the requested part through the real controller.
+        String issueResponse = mvc.perform(
+                        post("/api/service-job-parts")
+                                .with(staff)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(requestBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.partDescriptionSnapshot")
+                        .value(name))
+                .andExpect(jsonPath("$.quantity")
+                        .value((double) issued))
+                .andExpect(jsonPath("$.unitPrice")
+                        .value(Double.parseDouble(price)))
+                .andExpect(jsonPath("$.totalAmount")
+                        .value(Double.parseDouble(expectedTotal)))
+                .andReturn().getResponse().getContentAsString();
+
+        // Confirm persisted stock and pricing.
+        assertStock(remaining);
+        assertEquals(1, partCount());
+        assertEquals(1, transactionCount("STOCK_OUT"));
+        assertEquals(0, transactionCount("STOCK_IN"));
+
+        Long partRecordId = sql.queryForObject("""
+            SELECT id
+            FROM garage.service_job_parts
+            WHERE part_id = ?
+            """, Long.class, stockItemId);
+
+        assertNotNull(partRecordId);
+
+        assertPriceSnapshot(
+                partRecordId,
+                name,
+                price,
+                expectedTotal
+        );
+
+        assertEquals(1, sql.queryForObject("""
+            SELECT COUNT(*)
+            FROM garage.stock_transactions
+            WHERE stock_item_id = ?
+              AND store_location_id = ?
+              AND reference_type = 'JOB_PART'
+              AND reference_id = ?
+              AND transaction_type = 'STOCK_OUT'
+              AND quantity = ?
+              AND quantity_before = ?
+              AND quantity_after = ?
+            """,
+                Integer.class,
+                stockItemId,
+                storeId,
+                partRecordId,
+                BigDecimal.valueOf(issued),
+                new BigDecimal(initial),
+                new BigDecimal(remaining)));
+
+        // Retrieve updated balances through real APIs.
+        String afterGlobal = mvc.perform(
+                        get(itemUrl).with(staff))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentQuantity")
+                        .value(Double.parseDouble(remaining)))
+                .andReturn().getResponse().getContentAsString();
+
+        String afterStore = mvc.perform(
+                        get(storeUrl).with(staff))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].availableQuantity")
+                        .value(Double.parseDouble(remaining)))
+                .andReturn().getResponse().getContentAsString();
+
+        String movements = mvc.perform(get(
+                        "/api/inventory/stock-transactions/item/"
+                                + stockItemId
+                                + "/store/" + storeId)
+                        .with(staff))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].transactionType")
+                        .value("STOCK_OUT"))
+                .andReturn().getResponse().getContentAsString();
+
+        String persistedParts = mvc.perform(get(
+                        "/api/service-job-parts/job/" + firstJobId)
+                        .with(staff))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].partDescriptionSnapshot")
+                        .value(name))
+                .andReturn().getResponse().getContentAsString();
+
+        // Capture actual synthetic API evidence.
+        System.out.println("=== DEMO EVIDENCE: " + name + " ===");
+        System.out.println("BEFORE_GLOBAL: " + beforeGlobal);
+        System.out.println("BEFORE_STORE: " + beforeStore);
+        System.out.println("ISSUE_REQUEST: " + requestBody);
+        System.out.println("ISSUE_RESPONSE: " + issueResponse);
+        System.out.println("AFTER_GLOBAL: " + afterGlobal);
+        System.out.println("AFTER_STORE: " + afterStore);
+        System.out.println("STOCK_MOVEMENTS: " + movements);
+        System.out.println("PERSISTED_PARTS: " + persistedParts);
+        System.out.println("=== DEMO VERIFICATION PASSED ===");
+    }
 }
