@@ -4,12 +4,16 @@ import com.richcomes.garage.auth.entity.Role;
 import com.richcomes.garage.auth.entity.UserAccount;
 import com.richcomes.garage.auth.repository.RoleRepository;
 import com.richcomes.garage.auth.repository.UserAccountRepository;
+import com.richcomes.garage.customer.entity.Customer;
+import com.richcomes.garage.customer.enums.CustomerType;
 import java.time.*;
 import java.util.Map;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.*;
@@ -20,6 +24,7 @@ import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.*;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -30,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class RecoveryPersistenceTest {
     private static final String PASSWORD = "initial synthetic password";
     private static final String NEW_PASSWORD = "replacement synthetic password";
+    private static final String CUSTOMER_EMAIL = "onboarding@example.invalid";
     @Autowired RecoveryService service;
     @Autowired UserAccountRepository accounts;
     @Autowired RoleRepository roles;
@@ -39,17 +45,20 @@ class RecoveryPersistenceTest {
     @Autowired PlatformTransactionManager manager;
     @Autowired TestDelivery delivery;
     @Autowired TestClock clock;
+    @PersistenceContext EntityManager entityManager;
     private Long accountId;
     private TransactionTemplate tx;
 
     @BeforeEach void setup() {
         tx = new TransactionTemplate(manager);
         delivery.enabled = true; delivery.fail = false; delivery.token = null; delivery.email = null;
+        delivery.sendCount = 0;
         clock.now.set(Instant.parse("2026-11-15T00:00:00Z"));
         tx.executeWithoutResult(status -> {
             challenges.deleteAll(); audit.deleteAll(); accounts.deleteAll(); roles.deleteAll();
             // Hibernate queues deletes after inserts. Flush cleanup before reusing unique role codes.
             roles.flush();
+            entityManager.createQuery("delete from Customer").executeUpdate();
             var role = roles.saveAndFlush(new Role("ADMIN", "Developer"));
             var account = UserAccount.technical("developer.one", encoder.encode(PASSWORD), role);
             account.enable(); accountId = accounts.saveAndFlush(account).getId();
@@ -176,11 +185,80 @@ class RecoveryPersistenceTest {
         } finally { pool.shutdownNow(); }
     }
 
+    private UserAccount verifiedCustomerAccount() {
+        return tx.execute(status -> {
+            var customer = new Customer();
+            customer.setCustomerType(CustomerType.PERSONAL);
+            customer.setName("Synthetic Customer");
+            customer.setAddress("Test Address");
+            customer.setMobile("0700000000");
+            customer.setCity("Test City");
+            customer.setEmail(CUSTOMER_EMAIL);
+            entityManager.persist(customer);
+
+            var role = roles.saveAndFlush(new Role("CUSTOMER", "Customer"));
+            var account = UserAccount.customer(customer, "customer.one", encoder.encode(PASSWORD), role);
+            account.recordCustomerIdentityProof(accountId, "CASE-00123", CUSTOMER_EMAIL, clock.instant());
+            return accounts.saveAndFlush(account);
+        });
+    }
+
+    @Test
+    void customerInvitationDisabledByDefault() {
+        var account = verifiedCustomerAccount();
+
+        assertThrows(RecoveryFailure.class, () -> tx.executeWithoutResult(status -> {
+            var managedAccount = accounts.findById(account.getId()).orElseThrow();
+            service.inviteCustomer(managedAccount, accountId);
+        }));
+
+        var saved = accounts.findById(account.getId()).orElseThrow();
+        assertNull(saved.getRecoveryLastSentAt());
+        assertEquals(0, challenges.count());
+        assertEquals(0, audit.count());
+        assertEquals(0, delivery.sendCount);
+    }
+
+    @Test
+    void initialPasswordSetupDisabledByDefault() {
+        var account = verifiedCustomerAccount();
+        String token = "A".repeat(43);
+        var challenge = challenges.saveAndFlush(new RecoveryChallenge(
+                account.getId(), "INITIAL_PASSWORD", RecoveryService.hash(token),
+                CUSTOMER_EMAIL, account.getCredentialVersion(), clock.instant().plusSeconds(900)
+        ));
+
+        assertThrows(RecoveryFailure.class, () -> service.setupInitialPassword(token, NEW_PASSWORD));
+
+        assertFalse(challenges.findById(challenge.id).orElseThrow().consumed);
+        assertEquals(1, challenges.count());
+        var saved = accounts.findById(account.getId()).orElseThrow();
+        assertEquals(account.getPasswordHash(), saved.getPasswordHash());
+        assertEquals(account.getCredentialVersion(), saved.getCredentialVersion());
+        assertFalse(saved.hasCustomerChosenPassword());
+        assertFalse(saved.isEnabled());
+        assertEquals(0, audit.count());
+        assertEquals(0, delivery.sendCount);
+    }
+
+    @Test
+    void customerOnboardingFlagDefaultsToDisabled() {
+        assertEquals(
+                Boolean.FALSE,
+                ReflectionTestUtils.getField(
+                        service,
+                        "onboardingEnabled"
+                )
+        );
+    }
+
     static class TestDelivery implements RecoveryDelivery {
         boolean enabled = true, fail;
+        int sendCount;
         volatile String token, email;
         public boolean available() { return enabled; }
         public void send(String email, String purpose, String token) {
+            sendCount++;
             if (fail) throw new RecoveryFailure();
             this.email = email; this.token = token;
         }

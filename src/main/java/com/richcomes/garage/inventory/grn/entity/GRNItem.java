@@ -103,4 +103,18 @@ public class GRNItem {
     public List<GRNItemAllocation> getAllocations() {
         return allocations;
     }
+
+    @jakarta.persistence.Column(name="pack_cost")
+    private BigDecimal packCost;
+    public BigDecimal getPackCost() { return packCost; }
+    public void setPackCost(BigDecimal value) { packCost=value; }
+    @jakarta.persistence.Column(name="pack_size")
+    private BigDecimal packSize;
+    public BigDecimal getPackSize() { return packSize; }
+    public void setPackSize(BigDecimal value) { packSize=value; }
+    @jakarta.persistence.Column(name="pack_count")
+    private Integer packCount;
+    public Integer getPackCount() { return packCount; }
+    public void setPackCount(Integer value) { packCount=value; }
+
 }

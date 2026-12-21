@@ -34,6 +34,10 @@ public class BillingReportAdapter {
 
     private final PaymentRepository paymentRepository;
     private final InvoiceRepository invoiceRepository;
+    @org.springframework.beans.factory.annotation.Value("${richcomes.independent.billing.enabled:false}")
+    private boolean independentBillingEnabled;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     // =====================================================
     // CONSTRUCTOR
@@ -172,10 +176,7 @@ public class BillingReportAdapter {
 
     public BigDecimal getCurrentOutstandingAmount() {
 
-        // Pending verification of Member 05's
-        // invoice reconciliation, refund and reversal rules.
-
-        return null;
+        return independentBillingEnabled ? scale2(invoiceRepository.sumCurrentOutstanding()) : null;
     }
 
     // =====================================================
@@ -185,9 +186,14 @@ public class BillingReportAdapter {
     public BigDecimal getCashInflow(
             ReportDateRangeResolver.DateWindow window) {
 
-        // Cash ledger dependency is unavailable.
-
-        return null;
+        if (!independentBillingEnabled) return null;
+        Objects.requireNonNull(window, "Reporting date window is required");
+        return scale2(jdbc.queryForObject("""
+                SELECT COALESCE(SUM(l.amount),0) FROM garage.cash_ledger_entries l
+                JOIN garage.payments p ON p.id=l.payment_id
+                WHERE l.entry_type='RECEIPT' AND l.payment_method='CASH'
+                AND p.payment_date >= ? AND p.payment_date < ?
+                """, BigDecimal.class, window.startInclusive(), window.endExclusive()));
     }
 
     public BigDecimal getCashOutflow(

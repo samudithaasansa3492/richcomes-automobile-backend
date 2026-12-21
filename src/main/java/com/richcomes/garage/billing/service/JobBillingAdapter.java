@@ -82,16 +82,15 @@ public class JobBillingAdapter {
                     labour.getServiceItemId(), "Service item ID"
             );
 
-            String description = serviceItemService
-                    .getServiceItemById(labour.getServiceItemId())
-                    .getName();
+            String description = labour.getServiceDescriptionSnapshot();
 
             items.add(createLine(
                     InvoiceItemType.LABOUR,
                     labour.getServiceItemId(),
                     description,
                     labour.getLabourHours(),
-                    labour.getLabourRate()
+                    labour.getLabourRate(),
+                    labour.getTotalAmount()
             ));
         }
 
@@ -114,16 +113,15 @@ public class JobBillingAdapter {
             requireMatchingJob(jobId, part.getServiceJobId());
             requirePositiveId(part.getPartId(), "Stock item ID");
 
-            String description = stockItemService
-                    .getItemById(part.getPartId())
-                    .getItemName();
+            String description = part.getPartDescriptionSnapshot();
 
             items.add(createLine(
                     InvoiceItemType.PART,
                     part.getPartId(),
                     description,
                     part.getQuantity(),
-                    part.getUnitPrice()
+                    part.getUnitPrice(),
+                    part.getTotalAmount()
             ));
         }
 
@@ -149,7 +147,8 @@ public class JobBillingAdapter {
             Long referenceId,
             String description,
             Double quantity,
-            BigDecimal unitPrice
+            BigDecimal unitPrice,
+            BigDecimal storedTotal
     ) {
         if (description == null || description.isBlank()) {
             throw new IllegalStateException(
@@ -159,7 +158,7 @@ public class JobBillingAdapter {
 
         String trimmedDescription = description.trim();
 
-        if (trimmedDescription.length() > 255) {
+        if (trimmedDescription.codePointCount(0, trimmedDescription.length()) > 255) {
             throw new IllegalStateException(
                     "Invoice line description exceeds 255 characters"
             );
@@ -182,9 +181,10 @@ public class JobBillingAdapter {
         BigDecimal decimalQuantity = BigDecimal.valueOf(quantity);
 
         // Validate using the existing calculation rules.
-        calculationService.calculateLineAmount(
-                decimalQuantity, unitPrice
-        );
+        BigDecimal calculated = calculationService.calculateLineAmount(decimalQuantity, unitPrice);
+        if (storedTotal == null || storedTotal.compareTo(calculated) != 0) {
+            throw new IllegalStateException("Persisted Job Card line total is inconsistent");
+        }
 
         InvoiceItemRequest item = new InvoiceItemRequest();
         item.setItemType(type);

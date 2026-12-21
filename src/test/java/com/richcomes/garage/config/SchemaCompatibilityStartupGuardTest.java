@@ -9,13 +9,21 @@ import static org.mockito.Mockito.*;
 
 class SchemaCompatibilityStartupGuardTest {
     @Test
-    void allowsV33SchemaWithRequiredCustomerProofAndChallenge() {
+    void allowsPortalSchemaWithRequiredCustomerProofAndChallenge() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(5);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class))).thenReturn(true);
         assertDoesNotThrow(() -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
         verify(jdbc).queryForObject(anyString(), eq(Integer.class));
-        verify(jdbc, times(3)).queryForObject(anyString(), eq(Boolean.class));
+        verify(jdbc, times(4)).queryForObject(anyString(), eq(Boolean.class));
+    }
+
+    @Test
+    void refusesMissingPortalColumns() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(5);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class))).thenReturn(true,true,true,false);
+        assertThrows(IllegalStateException.class, () -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
     }
 
     @Test

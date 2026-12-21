@@ -17,6 +17,14 @@ import org.springframework.security.web.SecurityFilterChain;
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
 public class SecurityConfig {
+    @org.springframework.beans.factory.annotation.Value("${richcomes.independent.billing.enabled:false}")
+    private boolean independentBillingEnabled;
+
+    private org.springframework.security.authorization.AuthorizationDecision financial(
+            org.springframework.security.core.Authentication authentication, String action) {
+        return new org.springframework.security.authorization.AuthorizationDecision(independentBillingEnabled
+                && com.richcomes.garage.auth.security.BillingOwnerAuthorization.permits(authentication, action));
+    }
 
     @Bean
     public SecurityFilterChain securityFilterChain(
@@ -59,6 +67,14 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/customer/me").hasAuthority("customer:self")
 
+                        .requestMatchers(HttpMethod.GET, "/api/customer/vehicles", "/api/customer/service-history", "/api/customer/bookings")
+                        .hasAuthority("customer:self")
+                        .requestMatchers(HttpMethod.GET, "/api/customer/vehicles/{id}")
+                        .hasAuthority("customer:self")
+
+                        .requestMatchers(HttpMethod.GET, "/api/customer/appointments")
+                        .hasAuthority("customer:self")
+
                         .requestMatchers(HttpMethod.POST, "/api/customer/appointments")
                         .hasAuthority("customer:self")
                         .requestMatchers(HttpMethod.PATCH, "/api/customer/appointments/{id}/cancel")
@@ -66,6 +82,9 @@ public class SecurityConfig {
 
                         .requestMatchers(HttpMethod.POST, "/api/v1/customers", "/api/customer-accounts")
                         .hasAuthority("customer:register")
+
+                        .requestMatchers(HttpMethod.GET, "/api/customer-accounts/customer/{customerId:[0-9]+}")
+                        .hasAuthority("customer:read")
 
                         // Customer enrollment is delegatable; activation is NOT.
                         // Require an OWNER principal in addition to the current
@@ -123,7 +142,10 @@ public class SecurityConfig {
 
                         // Garage business data: permission checks remain method-scoped
                         // and default-deny for unimplemented or future write endpoints.
-                        .requestMatchers(HttpMethod.GET, "/api/v1/vehicles", "/api/v1/vehicles/**")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/vehicles",
+                                "/api/v1/vehicles/{id:[0-9]+}",
+                                "/api/v1/vehicles/number/{vehicleNumber}",
+                                "/api/v1/vehicles/customer/{customerId:[0-9]+}")
                         .hasAuthority("vehicle:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/vehicles")
                         .hasAuthority("vehicle:create")
@@ -133,7 +155,13 @@ public class SecurityConfig {
                                 "/api/v1/vehicles/{id}/deactivate")
                         .hasAuthority("vehicle:update")
 
-                        .requestMatchers(HttpMethod.GET, "/api/v1/appointments", "/api/v1/appointments/**")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/appointments",
+                                "/api/v1/appointments/today", "/api/v1/appointments/schedule",
+                                "/api/v1/appointments/{id:[0-9]+}",
+                                "/api/v1/appointments/status/{status}",
+                                "/api/v1/appointments/date/{requestedDate}",
+                                "/api/v1/appointments/mobile/{mobile}",
+                                "/api/v1/appointments/vehicle/{vehicleNumber}")
                         .hasAuthority("appointment:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/appointments")
                         .hasAuthority("appointment:create")
@@ -157,7 +185,7 @@ public class SecurityConfig {
                         // Sensitive inventory writes require action-specific permissions.
                         .requestMatchers(HttpMethod.POST, "/api/inventory/grns/{id}/confirm")
                         .hasAuthority("inventory:grn:confirm")
-                        .requestMatchers(HttpMethod.POST, "/api/inventory/grns/{id}/cancel")
+                        .requestMatchers(HttpMethod.POST, "/api/inventory/grns/{id}/cancel", "/api/inventory/grns/{id}/reverse")
                         .hasAuthority("inventory:grn:cancel")
                         .requestMatchers(HttpMethod.POST, "/api/inventory/stock-transactions")
                         .hasAuthority("inventory:stock:adjust")
@@ -165,7 +193,7 @@ public class SecurityConfig {
                                 "/api/inventory/categories", "/api/inventory/items",
                                 "/api/inventory/grns")
                         .hasAuthority("inventory:create")
-                        .requestMatchers(HttpMethod.PUT, "/api/inventory/suppliers/{id}",
+                        .requestMatchers(HttpMethod.PUT, "/api/inventory/grns/{id}", "/api/inventory/suppliers/{id}",
                                 "/api/inventory/categories/{id}", "/api/inventory/items/{id}")
                         .hasAuthority("inventory:update")
                         .requestMatchers(HttpMethod.PATCH, "/api/inventory/suppliers/{id}/activate",
@@ -196,6 +224,23 @@ public class SecurityConfig {
                                 "/api/service-job-items/{id}", "/api/service-job-parts/{id}")
                         .hasAuthority("service:delete")
 
+                        // Financial release gate: exact OWNER identity plus current action permission.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/billing/invoices")
+                        .access((authentication, context) -> financial(authentication.get(), "billing:read"))
+                        .requestMatchers(HttpMethod.POST, "/api/v1/billing/invoices/drafts", "/api/v1/billing/invoices/direct")
+                        .access((authentication, context) -> financial(authentication.get(), "billing:create"))
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/billing/invoices/direct/{id}")
+                        .access((authentication, context) -> financial(authentication.get(), "billing:create"))
+                        .requestMatchers(HttpMethod.POST, "/api/v1/billing/invoices/{id}/issue")
+                        .access((authentication, context) -> financial(authentication.get(), "billing:issue"))
+                        .requestMatchers(HttpMethod.POST, "/api/v1/billing/invoices/{id}/cancel")
+                        .access((authentication, context) -> financial(authentication.get(), "billing:cancel"))
+                        .requestMatchers(HttpMethod.POST, "/api/v1/billing/invoices/{id}/payments")
+                        .access((authentication, context) -> financial(authentication.get(), "payment:create"))
+                        .requestMatchers(HttpMethod.GET, "/api/v1/billing/payments", "/api/v1/billing/invoices/{id}/payments", "/api/v1/billing/invoices/{id}/payments/summary")
+                        .access((authentication, context) -> financial(authentication.get(), "payment:read"))
+                        .requestMatchers(HttpMethod.GET, "/api/v1/billing/ledger")
+                        .access((authentication, context) -> financial(authentication.get(), "ledger:read"))
                         .requestMatchers(HttpMethod.GET, "/api/v1/billing/invoices/{id}")
                         .hasAuthority("billing:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/billing/calculate")

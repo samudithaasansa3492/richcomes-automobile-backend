@@ -12,6 +12,7 @@ import com.richcomes.garage.inventory.stockmovement.entity.StockTransaction;
 import com.richcomes.garage.inventory.stockmovement.enums.StockTransactionType;
 import com.richcomes.garage.inventory.stockmovement.repository.StockTransactionRepository;
 
+import com.richcomes.garage.inventory.supplier.repository.SupplierRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +20,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 
 @Service
 public class StockMovementService {
@@ -30,12 +33,16 @@ public class StockMovementService {
     private final StoreLocationRepository storeLocationRepository;
     private final StoreStockBalanceRepository storeStockBalanceRepository;
 
+    private final SupplierRepository suppliers;
+
     public StockMovementService(
+            SupplierRepository suppliers,
             StockItemRepository itemRepository,
             StockTransactionRepository transactionRepository,
             StoreLocationRepository storeLocationRepository,
             StoreStockBalanceRepository storeStockBalanceRepository) {
 
+        this.suppliers = suppliers;
         this.itemRepository = itemRepository;
         this.transactionRepository = transactionRepository;
         this.storeLocationRepository = storeLocationRepository;
@@ -129,6 +136,8 @@ public class StockMovementService {
         BigDecimal storeBefore = balance.getQuantity();
         validateExistingBalance(item, storeBefore, "selected store stock");
 
+        validateStoreConsistency(item, balance);
+
         boolean increase = type == StockTransactionType.ADJUSTMENT_IN;
         BigDecimal globalAfter = increase
                 ? globalBefore.add(quantity)
@@ -170,6 +179,8 @@ public class StockMovementService {
         transaction.setQuantityBefore(globalBefore);
         transaction.setQuantityAfter(globalAfter);
         transaction.setReason(request.getReason());
+        var authentication=org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (authentication!=null && authentication.getPrincipal() instanceof com.richcomes.garage.auth.security.AccountPrincipal actor) transaction.setPerformedBy(actor.accountId());
 
         // Dedicated FK is now authoritative for the store. Preserve the legacy
         // STORE_LOCATION reference to avoid breaking existing API consumers.
@@ -177,7 +188,15 @@ public class StockMovementService {
         transaction.setReferenceType("STORE_LOCATION");
         transaction.setReferenceId(storeId);
 
-        // Employee tracking is intentionally out of scope per client decision.
+        if (request.getSupplierId() != null) {
+            var supplier = suppliers.findById(request.getSupplierId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown supplier"));
+            if (!supplier.isActive() || type != StockTransactionType.ADJUSTMENT_OUT) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid supplier return");
+            }
+            transaction.setReferenceType("PURCHASE_RETURN");
+            transaction.setReferenceId(supplier.getId());
+        }
         StockTransaction saved = transactionRepository.saveAndFlush(transaction);
         return mapToResponse(saved);
     }
@@ -275,6 +294,33 @@ public class StockMovementService {
                 && quantity.stripTrailingZeros().scale() > 0) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT, "PCS item has fractional " + label + " balance");
+        }
+    }
+
+    // The parent stock item write lock serializes all compliant stock writers.
+    private void validateStoreConsistency(StockItem item, StoreStockBalance selected) {
+        BigDecimal total = ZERO;
+        Set<Long> stores = new HashSet<>();
+        boolean selectedFound = false;
+        Long selectedId = selected.getStoreLocation().getId();
+        for (StoreStockBalance row : storeStockBalanceRepository.findByStockItemId(item.getId())) {
+            if (row == null || row.getStoreLocation() == null
+                    || row.getStoreLocation().getId() == null
+                    || row.getStockItem() == null
+                    || !item.getId().equals(row.getStockItem().getId())
+                    || !stores.add(row.getStoreLocation().getId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Invalid store balance; inventory reconciliation required");
+            }
+            validateExistingBalance(item, row.getQuantity(), "store stock");
+            if (selectedId.equals(row.getStoreLocation().getId())) {
+                selectedFound = row.getQuantity().compareTo(selected.getQuantity()) == 0;
+            }
+            total = total.add(row.getQuantity());
+        }
+        if (!selectedFound || total.compareTo(item.getCurrentQuantity()) != 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Global and store stock balances disagree; inventory reconciliation required");
         }
     }
 

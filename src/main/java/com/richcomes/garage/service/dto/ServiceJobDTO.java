@@ -10,6 +10,8 @@ public class ServiceJobDTO {
     private Long vehicleId;
     private Long customerId;
 
+    private Long appointmentId;
+
     // UUID matches Employee Management identity.
     private UUID assignedEmployeeId;
 
@@ -48,6 +50,10 @@ public class ServiceJobDTO {
     public void setVehicleId(Long vehicleId) {
         this.vehicleId = vehicleId;
     }
+
+    public Long getAppointmentId() { return appointmentId; }
+
+    public void setAppointmentId(Long appointmentId) { this.appointmentId = appointmentId; }
 
     public Long getCustomerId() {
         return customerId;

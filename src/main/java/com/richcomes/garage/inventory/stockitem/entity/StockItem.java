@@ -172,4 +172,22 @@ public class StockItem {
     public void setVersion(Long version) {
         this.version = version;
     }
+
+    @jakarta.persistence.Column(name="bin_location")
+    private String binLocation;
+    public String getBinLocation() { return binLocation; }
+    public void setBinLocation(String value) { binLocation=value; }
+    @jakarta.persistence.Column(name="vehicle_type")
+    private String vehicleType;
+    public String getVehicleType() { return vehicleType; }
+    public void setVehicleType(String value) { vehicleType=value; }
+    @jakarta.persistence.Column(name="vehicle_models")
+    private String vehicleModels;
+    public String getVehicleModels() { return vehicleModels; }
+    public void setVehicleModels(String value) { vehicleModels=value; }
+    @jakarta.persistence.Column(name="supplier_ids")
+    private String supplierIds;
+    public String getSupplierIds() { return supplierIds; }
+    public void setSupplierIds(String value) { supplierIds=value; }
+
 }

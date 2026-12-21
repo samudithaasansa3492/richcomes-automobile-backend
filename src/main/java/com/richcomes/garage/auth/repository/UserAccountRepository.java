@@ -16,6 +16,8 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, Long> 
     @EntityGraph(attributePaths = {"employee", "customer", "roles", "roles.permissions", "directPermissions"})
     Optional<UserAccount> findOneById(Long id);
 
+    Optional<UserAccount> findByCustomer_Id(Long customerId);
+
     Optional<UserAccount> findByEmployee_Id(UUID employeeId);
 
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)

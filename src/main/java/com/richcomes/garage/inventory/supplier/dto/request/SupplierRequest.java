@@ -77,4 +77,10 @@ public class SupplierRequest {
     public void setAddress(String address) {
         this.address = address;
     }
+
+    @jakarta.validation.constraints.Size(max=60)
+    private String fax;
+    public String getFax() { return fax; }
+    public void setFax(String value) { fax=value; }
+
 }

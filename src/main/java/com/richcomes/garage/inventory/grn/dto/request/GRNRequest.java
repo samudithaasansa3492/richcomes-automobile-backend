@@ -46,4 +46,13 @@ public class GRNRequest {
     public void setItems(List<GRNItemRequest> items) {
         this.items = items;
     }
+
+    @jakarta.validation.constraints.Size(max=100)
+    private String invoiceNumber;
+    public String getInvoiceNumber() { return invoiceNumber; }
+    public void setInvoiceNumber(String value) { invoiceNumber=value; }
+    private java.time.LocalDate purchaseDate;
+    public java.time.LocalDate getPurchaseDate() { return purchaseDate; }
+    public void setPurchaseDate(java.time.LocalDate value) { purchaseDate=value; }
+
 }

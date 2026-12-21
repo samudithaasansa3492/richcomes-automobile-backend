@@ -98,4 +98,10 @@ public class Supplier {
     public void setActive(boolean active) {
         this.active = active;
     }
+
+    @jakarta.persistence.Column(name="fax")
+    private String fax;
+    public String getFax() { return fax; }
+    public void setFax(String value) { fax=value; }
+
 }

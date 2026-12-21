@@ -21,13 +21,19 @@ public class ServiceJobItem {
     @JoinColumn(name = "service_item_id", nullable = false)
     private ServiceItem serviceItem;
 
-    @Column(name = "labour_hours")
+    @Column(name = "service_description_snapshot", length = 255, updatable = false)
+    private String serviceDescriptionSnapshot;
+
+    public String getServiceDescriptionSnapshot() { return serviceDescriptionSnapshot; }
+    public void setServiceDescriptionSnapshot(String description) { this.serviceDescriptionSnapshot = description; }
+
+    @Column(name = "labour_hours", updatable = false)
     private Double labourHours;
 
-    @Column(name = "labour_rate")
+    @Column(name = "labour_rate", updatable = false)
     private BigDecimal labourRate;
 
-    @Column(name = "total_amount")
+    @Column(name = "total_amount", updatable = false)
     private BigDecimal totalAmount;
 
     public ServiceJobItem() {

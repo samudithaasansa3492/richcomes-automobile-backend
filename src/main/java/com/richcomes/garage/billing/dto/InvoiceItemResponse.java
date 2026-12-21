@@ -72,4 +72,8 @@ public class InvoiceItemResponse {
     public void setTotalAmount(BigDecimal totalAmount) {
         this.totalAmount = totalAmount;
     }
+
+    private BigDecimal discount;
+    public BigDecimal getDiscount() { return discount; }
+    public void setDiscount(BigDecimal value) { discount=value; }
 }

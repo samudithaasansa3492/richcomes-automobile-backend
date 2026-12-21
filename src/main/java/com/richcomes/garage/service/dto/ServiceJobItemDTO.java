@@ -6,6 +6,9 @@ public class ServiceJobItemDTO {
     private Long id;
     private Long serviceJobId;
     private Long serviceItemId;
+    private String serviceDescriptionSnapshot;
+    public String getServiceDescriptionSnapshot() { return serviceDescriptionSnapshot; }
+    public void setServiceDescriptionSnapshot(String description) { this.serviceDescriptionSnapshot = description; }
     private Double labourHours;
     private BigDecimal labourRate;
     private BigDecimal totalAmount;

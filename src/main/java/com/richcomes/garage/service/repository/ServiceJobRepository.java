@@ -22,6 +22,11 @@ public interface ServiceJobRepository
 
     Optional<ServiceJob> findByJobNo(String jobNo);
 
+    boolean existsByAppointmentId(Long appointmentId);
+
+    @Query(value = "SELECT nextval('garage.service_job_number_seq')", nativeQuery = true)
+    Long allocateJobNumber();
+
     // =====================================================
     // FIND LATEST JOB
     // =====================================================

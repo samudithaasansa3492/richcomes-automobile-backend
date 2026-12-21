@@ -439,7 +439,9 @@ class GRNServiceTest {
         when(stockItemRepository.findByIdForUpdate(1L))
                 .thenReturn(Optional.of(stockItem));
 
-        stubThreeStoreBalances();
+        StoreStockBalance existing = balance(store1, "10.500");
+        stubThreeStoreBalances(existing);
+        when(storeStockBalanceRepository.findByStockItemId(1L)).thenReturn(List.of(existing));
 
         when(grnRepository.saveAndFlush(any(GRN.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
@@ -512,13 +514,25 @@ class GRNServiceTest {
         when(stockItemRepository.findById(1L)).thenReturn(Optional.of(stockItem));
     }
 
+    private StoreStockBalance balance(StoreLocation location, String quantity) {
+        StoreStockBalance row = new StoreStockBalance();
+        row.setStockItem(stockItem);
+        row.setStoreLocation(location);
+        row.setQuantity(new BigDecimal(quantity));
+        return row;
+    }
+
     private void stubThreeStoreBalances() {
+        stubThreeStoreBalances(null);
+    }
+
+    private void stubThreeStoreBalances(StoreStockBalance existing) {
         for (StoreLocation location : List.of(store1, store2, store3)) {
             Long id = location.getId();
             when(storeLocationRepository.findById(id)).thenReturn(Optional.of(location));
-            // No existing store balance: service must create one.
             when(storeStockBalanceRepository.findForUpdate(id, 1L))
-                    .thenReturn(Optional.empty());
+                    .thenReturn(existing != null && id.equals(existing.getStoreLocation().getId())
+                            ? Optional.of(existing) : Optional.empty());
         }
         when(storeStockBalanceRepository.saveAndFlush(any(StoreStockBalance.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
@@ -654,9 +668,48 @@ class GRNServiceTest {
 
         assertEquals(400, assertThrows(ResponseStatusException.class,
                 () -> grnService.confirmGRN(1L)).getStatusCode().value());
-        verifyNoInteractions(storeStockBalanceRepository, transactionRepository);
+        verify(storeStockBalanceRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(transactionRepository);
     }
 
+
+    @Test
+    void confirmWithGlobalStoreMismatch_ShouldRejectBeforeWriting() {
+        stockItem.setCurrentQuantity(new BigDecimal("10"));
+        assertInvalidBalances(List.of(balance(store1, "9")));
+    }
+
+    @Test
+    void confirmWithNegativeStoreBalance_ShouldRejectBeforeWriting() {
+        assertInvalidBalances(List.of(balance(store1, "-1"), balance(store2, "1")));
+    }
+
+    @Test
+    void confirmWithDuplicateStoreBalance_ShouldRejectBeforeWriting() {
+        stockItem.setCurrentQuantity(new BigDecimal("2"));
+        assertInvalidBalances(List.of(balance(store1, "1"), balance(store1, "1")));
+    }
+
+    @Test
+    void confirmWithFractionalPcsBalance_ShouldRejectBeforeWriting() {
+        stockItem.setCurrentQuantity(BigDecimal.ONE);
+        assertInvalidBalances(List.of(balance(store1, "0.5"), balance(store2, "0.5")));
+    }
+
+    private void assertInvalidBalances(List<StoreStockBalance> balances) {
+        BigDecimal before = stockItem.getCurrentQuantity();
+        when(grnRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(grn));
+        when(stockItemRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(stockItem));
+        when(storeStockBalanceRepository.findByStockItemId(1L)).thenReturn(balances);
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> grnService.confirmGRN(1L)).getStatusCode().value());
+        assertEquals(before, stockItem.getCurrentQuantity());
+        assertEquals(GRNStatus.DRAFT, grn.getStatus());
+        verify(storeStockBalanceRepository, never()).saveAndFlush(any());
+        verify(stockItemRepository, never()).save(any());
+        verify(grnRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(transactionRepository);
+    }
 
     // Supplier purchase history tests (D07).
     @Test

@@ -21,6 +21,9 @@ public class ServiceJob {
     @Column(name = "customer_id")
     private Long customerId;
 
+    @Column(name = "appointment_id", unique = true, updatable = false)
+    private Long appointmentId;
+
     // Employee Management uses UUID identifiers.
     @Column(name = "assigned_employee_id")
     private UUID assignedEmployeeId;
@@ -81,6 +84,10 @@ public class ServiceJob {
     public void setVehicleId(Long vehicleId) {
         this.vehicleId = vehicleId;
     }
+
+    public Long getAppointmentId() { return appointmentId; }
+
+    public void setAppointmentId(Long appointmentId) { this.appointmentId = appointmentId; }
 
     public Long getCustomerId() {
         return customerId;

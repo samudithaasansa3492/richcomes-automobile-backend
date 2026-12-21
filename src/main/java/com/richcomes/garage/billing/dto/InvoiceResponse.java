@@ -110,4 +110,16 @@ public class InvoiceResponse {
     public void setItems(List<InvoiceItemResponse> items) {
         this.items = items;
     }
+
+    private String invoiceType;
+    public String getInvoiceType() { return invoiceType; }
+    public void setInvoiceType(String value) { invoiceType=value; }
+
+    private BigDecimal vatAmount;
+    public BigDecimal getVatAmount() { return vatAmount; }
+    public void setVatAmount(BigDecimal value) { vatAmount=value; }
+
+    private Long storeId;
+    public Long getStoreId() { return storeId; }
+    public void setStoreId(Long value) { storeId=value; }
 }

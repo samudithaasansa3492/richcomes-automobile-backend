@@ -22,6 +22,13 @@ public class CustomerAccountController {
         this.accounts = accounts;
     }
 
+    @GetMapping("/customer/{customerId}")
+    public ResponseEntity<CustomerAccountService.Enrollment> enrollment(
+            @PathVariable Long customerId, @AuthenticationPrincipal AccountPrincipal actor) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(accounts.enrollment(customerId, actor).orElse(null));
+    }
+
     @PostMapping
     public ResponseEntity<CustomerAccountResponse> register(
             @Valid @RequestBody CustomerAccountCreateRequest request,

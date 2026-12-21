@@ -77,4 +77,15 @@ public class GRNItemRequest {
             List<GRNStoreAllocationRequest> allocations) {
         this.allocations = allocations;
     }
+
+    private BigDecimal packCost;
+    public BigDecimal getPackCost() { return packCost; }
+    public void setPackCost(BigDecimal value) { packCost=value; }
+    private BigDecimal packSize;
+    public BigDecimal getPackSize() { return packSize; }
+    public void setPackSize(BigDecimal value) { packSize=value; }
+    private Integer packCount;
+    public Integer getPackCount() { return packCount; }
+    public void setPackCount(Integer value) { packCount=value; }
+
 }

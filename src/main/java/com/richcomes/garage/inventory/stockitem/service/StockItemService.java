@@ -174,7 +174,7 @@ public class StockItemService {
 
         validateRequest(request);
 
-        StockItem item = findItem(id);
+        StockItem item = findItemForUpdate(id);
 
         String itemCode = request.getItemCode().trim();
         String barcode = normalizeBarcode(request.getBarcode());
@@ -232,7 +232,7 @@ public class StockItemService {
     @Transactional
     public void deactivateItem(Long id) {
 
-        StockItem item = findItem(id);
+        StockItem item = findItemForUpdate(id);
         item.setActive(false);
         itemRepository.save(item);
     }
@@ -241,7 +241,7 @@ public class StockItemService {
     @Transactional
     public void activateItem(Long id) {
 
-        StockItem item = findItem(id);
+        StockItem item = findItemForUpdate(id);
 
         if (!item.getCategory().isActive()) {
             throw new ResponseStatusException(
@@ -405,6 +405,21 @@ public class StockItemService {
                 ));
     }
 
+    // Use the same row lock as inventory stock movements for all item writes.
+    private StockItem findItemForUpdate(Long id) {
+        if (id == null || id <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Valid stock item ID is required"
+            );
+        }
+        return itemRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Stock item not found"
+                ));
+    }
+
     // FIND ACTIVE CATEGORY
     private StockCategory findActiveCategory(Long id) {
 
@@ -441,6 +456,10 @@ public class StockItemService {
         item.setItemName(request.getItemName().trim());
         item.setBarcode(normalizeBarcode(request.getBarcode()));
         item.setDescription(request.getDescription());
+        item.setBinLocation(request.getBinLocation());
+        item.setVehicleType(request.getVehicleType());
+        item.setVehicleModels(request.getVehicleModels());
+        item.setSupplierIds(request.getSupplierIds());
         item.setCategory(category);
         item.setImageUrl(request.getImageUrl());
 
@@ -485,6 +504,10 @@ public class StockItemService {
         response.setItemName(item.getItemName());
         response.setBarcode(item.getBarcode());
         response.setDescription(item.getDescription());
+        response.setBinLocation(item.getBinLocation());
+        response.setVehicleType(item.getVehicleType());
+        response.setVehicleModels(item.getVehicleModels());
+        response.setSupplierIds(item.getSupplierIds());
 
         response.setCategoryId(item.getCategory().getId());
         response.setCategoryName(item.getCategory().getName());

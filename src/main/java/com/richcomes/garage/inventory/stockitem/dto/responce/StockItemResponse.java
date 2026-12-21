@@ -153,4 +153,18 @@ public class StockItemResponse {
     public void setLowStock(boolean lowStock) {
         this.lowStock = lowStock;
     }
+
+    private String binLocation;
+    public String getBinLocation() { return binLocation; }
+    public void setBinLocation(String value) { binLocation=value; }
+    private String vehicleType;
+    public String getVehicleType() { return vehicleType; }
+    public void setVehicleType(String value) { vehicleType=value; }
+    private String vehicleModels;
+    public String getVehicleModels() { return vehicleModels; }
+    public void setVehicleModels(String value) { vehicleModels=value; }
+    private String supplierIds;
+    public String getSupplierIds() { return supplierIds; }
+    public void setSupplierIds(String value) { supplierIds=value; }
+
 }

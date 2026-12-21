@@ -24,6 +24,11 @@ public class StockMovementRequest {
     @NotNull(message = "Transaction type is required")
     private StockTransactionType transactionType;
 
+    private Long supplierId;
+
+    public Long getSupplierId() { return supplierId; }
+    public void setSupplierId(Long supplierId) { this.supplierId = supplierId; }
+
     @NotNull(message = "Quantity is required")
     @DecimalMin(value = "0.000", inclusive = false)
     @Digits(integer = 11, fraction = 3)
