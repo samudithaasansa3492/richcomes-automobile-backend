@@ -55,14 +55,16 @@ class JobBillingAdapterTest {
         stubJob();
 
         ServiceJobItemDTO labour = labourLine(1L, 1.5);
-        labour.setTotalAmount(new BigDecimal("99999"));
+        labour.setTotalAmount(new BigDecimal("1500.00"));
+        labour.setServiceDescriptionSnapshot("Oil-change labour");
 
         ServiceJobPartDTO part = new ServiceJobPartDTO();
         part.setServiceJobId(1L);
         part.setPartId(20L);
         part.setQuantity(2.0);
         part.setUnitPrice(new BigDecimal("500.00"));
-        part.setTotalAmount(new BigDecimal("99999"));
+        part.setTotalAmount(new BigDecimal("1000.00"));
+        part.setPartDescriptionSnapshot("Oil filter");
 
         ServiceItemDTO service = new ServiceItemDTO();
         service.setName("Oil-change labour");
@@ -108,6 +110,7 @@ class JobBillingAdapterTest {
                 "2500.00",
                 calculationService.calculateSubtotal(result.getItems())
         );
+        verifyNoInteractions(serviceItemService, stockItemService);
     }
 
     @Test
@@ -154,6 +157,27 @@ class JobBillingAdapterTest {
                     "Expected rejection for quantity: " + quantity
             );
         }
+    }
+
+    @Test
+    void rejectsInconsistentPersistedTotal() {
+        stubJob();
+        var labour = labourLine(1L, 1.0);
+        labour.setTotalAmount(new BigDecimal("99999"));
+        when(jobItemService.getItemsByJobId(1L)).thenReturn(List.of(labour));
+        assertThrows(IllegalStateException.class, () -> adapter.getBillingDetails(1L));
+        verifyNoInteractions(serviceItemService, stockItemService);
+    }
+
+    @Test
+    void rejectsMissingLegacySnapshot() {
+        stubJob();
+        var labour = labourLine(1L, 1.0);
+        labour.setTotalAmount(new BigDecimal("1000.00"));
+        labour.setServiceDescriptionSnapshot(null);
+        when(jobItemService.getItemsByJobId(1L)).thenReturn(List.of(labour));
+        assertThrows(IllegalStateException.class, () -> adapter.getBillingDetails(1L));
+        verifyNoInteractions(serviceItemService, stockItemService);
     }
 
     @Test
@@ -207,6 +231,7 @@ class JobBillingAdapterTest {
         line.setServiceItemId(10L);
         line.setLabourHours(hours);
         line.setLabourRate(new BigDecimal("1000.00"));
+        line.setServiceDescriptionSnapshot("Labour");
         return line;
     }
 

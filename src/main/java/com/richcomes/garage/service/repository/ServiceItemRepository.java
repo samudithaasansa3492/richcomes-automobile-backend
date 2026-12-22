@@ -10,4 +10,8 @@ import java.util.List;
 public interface ServiceItemRepository extends JpaRepository<ServiceItem, Long> {
 
     List<ServiceItem> findByCategoryId(Long categoryId);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT s FROM ServiceItem s WHERE s.id = :id")
+    java.util.Optional<ServiceItem> findLockedById(@org.springframework.data.repository.query.Param("id") Long id);
 }

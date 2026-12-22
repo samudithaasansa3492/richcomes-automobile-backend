@@ -99,4 +99,8 @@ public class InvoiceItem {
     public BigDecimal getTotalAmount() {
         return totalAmount;
     }
+
+    @Column(name="line_discount")
+    private BigDecimal discount = BigDecimal.ZERO;
+    public BigDecimal getDiscount() { return discount; }
 }

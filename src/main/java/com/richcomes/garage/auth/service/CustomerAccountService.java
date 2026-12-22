@@ -160,6 +160,18 @@ public class CustomerAccountService {
         return response(account);
     }
 
+    public record Enrollment(Long accountId, String username, boolean enabled,
+                             boolean verified, boolean passwordSet) {}
+
+    @Transactional(readOnly = true)
+    public java.util.Optional<Enrollment> enrollment(Long customerId, AccountPrincipal actor) {
+        requireActivationActor(actor);
+        requireOnboardingEnabled();
+        return accounts.findByCustomer_Id(customerId).filter(UserAccount::isCustomer)
+                .map(a -> new Enrollment(a.getId(), a.getUsername(), a.isEnabled(),
+                        a.hasCustomerVerifiedIdentity(), a.hasCustomerChosenPassword()));
+    }
+
     private void requireOnboardingEnabled() {
         if (!onboardingEnabled) {
             throw failure(CUSTOMER_ONBOARDING_UNAVAILABLE,

@@ -41,6 +41,7 @@ public class SupplierService {
         supplier.setTinNumber(tin);
         supplier.setContactPerson(request.getContactPerson());
         supplier.setPhone(request.getPhone());
+        supplier.setFax(request.getFax());
         supplier.setEmail(request.getEmail());
         supplier.setAddress(request.getAddress());
 
@@ -88,6 +89,7 @@ public class SupplierService {
         supplier.setTinNumber(tin);
         supplier.setContactPerson(request.getContactPerson());
         supplier.setPhone(request.getPhone());
+        supplier.setFax(request.getFax());
         supplier.setEmail(request.getEmail());
         supplier.setAddress(request.getAddress());
 
@@ -141,7 +143,7 @@ public class SupplierService {
 
     // ENTITY -> RESPONSE DTO
     private SupplierResponse mapToResponse(Supplier supplier) {
-        return new SupplierResponse(
+        var result = new SupplierResponse(
                 supplier.getId(),
                 supplier.getSupplierName(),
                 supplier.getTinNumber(),
@@ -151,5 +153,7 @@ public class SupplierService {
                 supplier.getAddress(),
                 supplier.isActive()
         );
+        result.setFax(supplier.getFax());
+        return result;
     }
 }

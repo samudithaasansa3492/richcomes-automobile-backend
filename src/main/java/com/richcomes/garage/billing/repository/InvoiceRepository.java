@@ -2,9 +2,10 @@ package com.richcomes.garage.billing.repository;
 
 import com.richcomes.garage.billing.entity.Invoice;
 import com.richcomes.garage.billing.enums.InvoiceStatus;
-
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -18,14 +19,29 @@ public interface InvoiceRepository extends
         JpaRepository<Invoice, Long>,
         JpaSpecificationExecutor<Invoice> {
 
-    // =====================================================
-    // EXISTING MEMBER 05 - SERVICE JOB INVOICE RETRIEVAL
-    // =====================================================
-
     Optional<Invoice> findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
             Integer serviceJobId,
             InvoiceStatus status
     );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT invoice FROM Invoice invoice
+            WHERE invoice.serviceJobId = :jobId
+              AND invoice.status <> :cancelled
+            ORDER BY invoice.id
+            """)
+    List<Invoice> findActiveByJobForUpdate(
+            @Param("jobId") Integer jobId,
+            @Param("cancelled") InvoiceStatus cancelled
+    );
+
+    @Query(value = """
+            SELECT customer_id, vehicle_id
+            FROM garage.service_jobs
+            WHERE id = :jobId
+            """, nativeQuery = true)
+    List<Object[]> findJobAssociations(@Param("jobId") Integer jobId);
 
     // =====================================================
     // F1 - AUTHORITATIVE INVOICE FOR SERVICE HISTORY
@@ -105,7 +121,31 @@ public interface InvoiceRepository extends
     // F3 - INVOICES FOR CURRENT BALANCE RECONCILIATION
     // =====================================================
 
+    @Query(value = """
+            SELECT COALESCE(SUM(i.total_amount - COALESCE(p.paid,0)),0)
+            FROM garage.sales_invoices i
+            LEFT JOIN (SELECT invoice_id,SUM(amount) paid FROM garage.payments GROUP BY invoice_id) p
+              ON p.invoice_id=i.id
+            WHERE i.status IN ('ISSUED','PAID')
+            """, nativeQuery = true)
+    BigDecimal sumCurrentOutstanding();
+
     List<Invoice> findByStatusIn(
             Collection<InvoiceStatus> statuses
+    );
+
+    @Query(value = """
+            SELECT id FROM garage.service_jobs WHERE id = :jobId FOR UPDATE
+            """, nativeQuery = true)
+    Optional<Integer> lockServiceJobForDraftCreation(@Param("jobId") Integer jobId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT invoice
+            FROM Invoice invoice
+            WHERE invoice.id = :invoiceId
+            """)
+    Optional<Invoice> findByIdForUpdate(
+            @Param("invoiceId") Long invoiceId
     );
 }

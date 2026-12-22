@@ -75,4 +75,15 @@ public class GRNController {
                 grnService.cancelGRN(id)
         );
     }
+
+    @PutMapping("/{id}")
+    public GRNResponse edit(@PathVariable Long id,@Valid @RequestBody GRNRequest request) {
+        return grnService.saveDraft(id,request);
+    }
+
+    public record Reversal(String reason) {}
+    @PostMapping("/{id}/reverse")
+    public GRNResponse reverse(@PathVariable Long id,@RequestBody Reversal reversal) {
+        return grnService.reverse(id,reversal.reason());
+    }
 }

@@ -10,4 +10,7 @@ import java.util.List;
 public interface ServiceJobItemRepository extends JpaRepository<ServiceJobItem, Long> {
 
     List<ServiceJobItem> findByServiceJobId(Long serviceJobId);
+
+    @org.springframework.data.jpa.repository.Query("SELECT i.serviceJob.id FROM ServiceJobItem i WHERE i.id = :id")
+    java.util.Optional<Long> findServiceJobIdByItemId(@org.springframework.data.repository.query.Param("id") Long id);
 }

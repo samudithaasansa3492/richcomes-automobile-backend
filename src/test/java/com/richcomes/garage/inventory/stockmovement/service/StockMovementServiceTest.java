@@ -87,9 +87,25 @@ class StockMovementServiceTest {
         when(storeStockBalanceRepository.findForUpdate(2L, 1L)).thenReturn(Optional.of(balance));
     }
 
+    private StoreStockBalance otherBalance(BigDecimal quantity) {
+        StoreLocation other = new StoreLocation();
+        ReflectionTestUtils.setField(other, "id", 3L);
+        StoreStockBalance row = new StoreStockBalance();
+        row.setStoreLocation(other);
+        row.setStockItem(item);
+        row.setQuantity(quantity);
+        return row;
+    }
+
+    private void mockConsistentBalances() {
+        when(storeStockBalanceRepository.findByStockItemId(1L)).thenReturn(List.of(
+                balance, otherBalance(item.getCurrentQuantity().subtract(balance.getQuantity()))));
+    }
+
     private void mockSuccessfulMovement() {
         mockValidStock();
         mockValidStore();
+        mockConsistentBalances();
         when(transactionRepository.saveAndFlush(any(StockTransaction.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
     }
@@ -120,6 +136,7 @@ class StockMovementServiceTest {
     void insufficientGlobalStock_ShouldReject() {
         mockValidStock();
         mockValidStore();
+        mockConsistentBalances();
         assertStatus(400, () -> service.recordMovement(request(StockTransactionType.ADJUSTMENT_OUT, 25, "Count correction")));
         assertQuantity("20", item.getCurrentQuantity());
         assertQuantity("8", balance.getQuantity());
@@ -227,6 +244,7 @@ class StockMovementServiceTest {
     void insufficientSelectedStoreStock_ShouldRejectEvenWhenGlobalIsEnough() {
         mockValidStock();
         mockValidStore();
+        mockConsistentBalances();
         assertStatus(400, () -> service.recordMovement(request(
                 StockTransactionType.ADJUSTMENT_OUT, 9, "Count correction")));
         assertQuantity("20", item.getCurrentQuantity());
@@ -286,6 +304,7 @@ class StockMovementServiceTest {
         balance.setQuantity(new BigDecimal("99999999999.000"));
         mockValidStock();
         mockValidStore();
+        mockConsistentBalances();
         assertStatus(400, () -> service.recordMovement(request(
                 StockTransactionType.ADJUSTMENT_IN, 1, "Count correction")));
         verify(storeStockBalanceRepository, never()).saveAndFlush(any(StoreStockBalance.class));
@@ -315,5 +334,49 @@ class StockMovementServiceTest {
         mockValidStock();
         assertStatus(400, () -> service.recordMovement(request(StockTransactionType.DAMAGE, 1, "Broken")));
         verifyNoInteractions(storeLocationRepository, storeStockBalanceRepository, transactionRepository);
+    }
+
+    @Test
+    void adjustmentWithGlobalMismatch_ShouldReject() {
+        mockValidStock();
+        mockValidStore();
+        when(storeStockBalanceRepository.findByStockItemId(1L)).thenReturn(List.of(balance));
+        assertRejectedWithoutWrites();
+    }
+
+    @Test
+    void negativeOtherStoreBalance_ShouldReject() {
+        mockValidStock();
+        mockValidStore();
+        when(storeStockBalanceRepository.findByStockItemId(1L)).thenReturn(
+                List.of(balance, otherBalance(new BigDecimal("-1"))));
+        assertRejectedWithoutWrites();
+    }
+
+    @Test
+    void duplicateStoreBalance_ShouldReject() {
+        mockValidStock();
+        mockValidStore();
+        when(storeStockBalanceRepository.findByStockItemId(1L)).thenReturn(List.of(balance, balance));
+        assertRejectedWithoutWrites();
+    }
+
+    @Test
+    void missingSelectedBalanceInAggregate_ShouldReject() {
+        mockValidStock();
+        mockValidStore();
+        when(storeStockBalanceRepository.findByStockItemId(1L)).thenReturn(
+                List.of(otherBalance(new BigDecimal("20"))));
+        assertRejectedWithoutWrites();
+    }
+
+    private void assertRejectedWithoutWrites() {
+        assertStatus(409, () -> service.recordMovement(request(
+                StockTransactionType.ADJUSTMENT_IN, 1, "Count correction")));
+        assertQuantity("20", item.getCurrentQuantity());
+        assertQuantity("8", balance.getQuantity());
+        verify(itemRepository, never()).saveAndFlush(any(StockItem.class));
+        verify(storeStockBalanceRepository, never()).saveAndFlush(any(StoreStockBalance.class));
+        verifyNoInteractions(transactionRepository);
     }
 }

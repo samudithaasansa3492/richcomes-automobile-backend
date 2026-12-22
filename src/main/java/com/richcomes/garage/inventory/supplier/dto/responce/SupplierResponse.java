@@ -66,4 +66,9 @@ public class SupplierResponse {
     public boolean isActive() {
         return active;
     }
+
+    private String fax;
+    public String getFax() { return fax; }
+    public void setFax(String value) { fax=value; }
+
 }

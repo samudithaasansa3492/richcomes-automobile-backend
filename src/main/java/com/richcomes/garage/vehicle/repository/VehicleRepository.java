@@ -15,4 +15,6 @@ public interface VehicleRepository
     boolean existsByVehicleNumber(String vehicleNumber);
 
     List<Vehicle> findByCustomer_Id(Long customerId);
+
+    Optional<Vehicle> findByIdAndCustomer_Id(Long id, Long customerId);
 }

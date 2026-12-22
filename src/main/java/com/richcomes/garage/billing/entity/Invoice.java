@@ -21,7 +21,7 @@ public class Invoice {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "service_job_id", nullable = false)
+    @Column(name = "service_job_id")
     private Integer serviceJobId;
 
     @Column(name = "customer_id", nullable = false)
@@ -96,6 +96,41 @@ public class Invoice {
         return status;
     }
 
+    public void markPaid() {
+        if (status != InvoiceStatus.ISSUED) {
+            throw new IllegalStateException(
+                    "Only issued invoices can be marked as paid"
+            );
+        }
+        status = InvoiceStatus.PAID;
+    }
+
+    public void issue(String allocatedNumber) {
+        if (status != InvoiceStatus.DRAFT) {
+            throw new IllegalStateException(
+                    "Only draft invoices can be issued"
+            );
+        }
+
+        if (invoiceNo == null || invoiceNo.isBlank()) {
+            if (allocatedNumber == null || allocatedNumber.isBlank()) {
+                throw new IllegalStateException("An invoice number is required for issuance");
+            }
+            invoiceNo = allocatedNumber;
+        }
+        status = InvoiceStatus.ISSUED;
+    }
+
+    public void cancel() {
+        if (status != InvoiceStatus.DRAFT) {
+            throw new IllegalStateException(
+                    "Only draft invoices can be cancelled"
+            );
+        }
+
+        status = InvoiceStatus.CANCELLED;
+    }
+
     public BigDecimal getSubtotal() {
         return subtotal;
     }
@@ -107,4 +142,16 @@ public class Invoice {
     public BigDecimal getTotalAmount() {
         return totalAmount;
     }
+
+    @Column(name="invoice_type")
+    private String invoiceType = "NORMAL";
+    public String getInvoiceType() { return invoiceType; }
+
+    @Column(name="vat_amount")
+    private BigDecimal vatAmount = BigDecimal.ZERO;
+    public BigDecimal getVatAmount() { return vatAmount; }
+
+    @Column(name="store_id")
+    private Long storeId;
+    public Long getStoreId() { return storeId; }
 }

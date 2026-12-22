@@ -90,5 +90,21 @@ public final class SchemaCompatibilityStartupGuard implements ApplicationRunner 
                     + "Stop deployment; obtain separately reviewed migration and backup/restore approval. "
                     + "Never turn on Flyway in the normal application service to bypass this guard.");
         }
+
+        Boolean portalReady = jdbc.queryForObject("""
+                SELECT to_regclass('garage.service_job_number_seq') IS NOT NULL
+                   AND to_regclass('garage.independent_payment_requests') IS NOT NULL
+                   AND to_regclass('garage.cash_ledger_entries') IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM pg_attribute
+                        WHERE attrelid = to_regclass('garage.sales_invoices')
+                        AND attname = 'request_id' AND NOT attisdropped)
+                   AND EXISTS (SELECT 1 FROM pg_attribute
+                        WHERE attrelid = to_regclass('garage.grns')
+                        AND attname = 'invoice_number' AND NOT attisdropped)
+                """, Boolean.class);
+        if (!Boolean.TRUE.equals(portalReady)) {
+            throw new IllegalStateException("Richcomes schema is not compatible with the portal. "
+                    + "Check V34–V38 and the approved database migration plan.");
+        }
     }
 }

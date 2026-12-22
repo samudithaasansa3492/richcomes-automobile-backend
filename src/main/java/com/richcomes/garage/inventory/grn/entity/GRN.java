@@ -110,4 +110,28 @@ public class GRN {
     public LocalDateTime getCreatedAt() {
         return createdAt;
     }
+
+    @jakarta.persistence.Column(name="invoice_number")
+    private String invoiceNumber;
+    public String getInvoiceNumber() { return invoiceNumber; }
+    public void setInvoiceNumber(String value) { invoiceNumber=value; }
+    @jakarta.persistence.Column(name="purchase_date")
+    private java.time.LocalDate purchaseDate;
+    public java.time.LocalDate getPurchaseDate() { return purchaseDate; }
+    public void setPurchaseDate(java.time.LocalDate value) { purchaseDate=value; }
+
+
+    @jakarta.persistence.Column(name="reversal_reason")
+    private String reversalReason;
+    public String getReversalReason() { return reversalReason; }
+    public void setReversalReason(String value) { reversalReason=value; }
+    @jakarta.persistence.Column(name="reversed_at")
+    private LocalDateTime reversedAt;
+    public LocalDateTime getReversedAt() { return reversedAt; }
+    public void setReversedAt(LocalDateTime value) { reversedAt=value; }
+    @jakarta.persistence.Column(name="recorded_by")
+    private Long recordedBy;
+    public Long getRecordedBy() { return recordedBy; }
+    public void setRecordedBy(Long value) { recordedBy=value; }
+
 }

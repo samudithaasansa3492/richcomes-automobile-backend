@@ -35,6 +35,13 @@ public class InvoiceService {
     private final InvoiceRepository invoiceRepository;
     private final InvoiceItemRepository invoiceItemRepository;
 
+    @org.springframework.beans.factory.annotation.Value("${richcomes.independent.billing.enabled:false}")
+    private boolean independentBillingEnabled;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.richcomes.garage.audit.service.AuditLogService auditLog;
+
     public InvoiceService(
             JobBillingAdapter jobBillingAdapter,
             InvoiceCalculationService calculationService,
@@ -60,6 +67,10 @@ public class InvoiceService {
 
         Integer jobId = Math.toIntExact(serviceJobId);
 
+        invoiceRepository.lockServiceJobForDraftCreation(jobId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Service job not found"));
+
         var existingInvoice = invoiceRepository
                 .findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
                         jobId,
@@ -79,6 +90,14 @@ public class InvoiceService {
 
         JobBillingDetails job =
                 jobBillingAdapter.getBillingDetails(serviceJobId);
+
+        if (job.getJobStatus() == null
+                || !"COMPLETED".equalsIgnoreCase(job.getJobStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Invoice can only be created for a completed service job"
+            );
+        }
 
         BigDecimal subtotal =
                 calculationService.calculateSubtotal(job.getItems());
@@ -195,9 +214,12 @@ public class InvoiceService {
     private InvoiceResponse toResponse(Invoice invoice, List<InvoiceItem> items) {
         InvoiceResponse response = new InvoiceResponse();
         response.setId(invoice.getId());
-        response.setServiceJobId(invoice.getServiceJobId().longValue());
+        response.setServiceJobId(invoice.getServiceJobId()==null ? null : invoice.getServiceJobId().longValue());
         response.setCustomerId(invoice.getCustomerId());
         response.setVehicleId(invoice.getVehicleId());
+        response.setInvoiceType(invoice.getInvoiceType());
+        response.setVatAmount(invoice.getVatAmount());
+        response.setStoreId(invoice.getStoreId());
         response.setInvoiceNo(invoice.getInvoiceNo());
         response.setInvoiceDate(invoice.getInvoiceDate());
         response.setStatus(invoice.getStatus());
@@ -212,6 +234,7 @@ public class InvoiceService {
     private InvoiceItemResponse toItemResponse(InvoiceItem item) {
         InvoiceItemResponse response = new InvoiceItemResponse();
         response.setId(item.getId());
+        response.setDiscount(item.getDiscount());
         response.setItemType(item.getItemType());
         response.setItemReferenceId(item.getItemReferenceId());
         response.setDescription(item.getDescription());
@@ -220,5 +243,97 @@ public class InvoiceService {
         response.setTotalAmount(item.getTotalAmount());
 
         return response;
+    }
+
+    @Transactional
+    public InvoiceResponse issueInvoice(Long invoiceId) {
+        if (invoiceId == null || invoiceId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invoice ID must be positive"
+            );
+        }
+
+        Invoice invoice = invoiceRepository.findByIdForUpdate(invoiceId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Invoice not found"
+                ));
+
+        // Zero-total settlement needs an approved reason and audit flow.
+        if (invoice.getStatus() == InvoiceStatus.DRAFT
+                && (invoice.getTotalAmount() == null
+                || invoice.getTotalAmount().signum() <= 0)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Invoice total must be positive for issuance"
+            );
+        }
+
+        try {
+            invoice.issue("INV-" + invoiceId);
+        } catch (IllegalStateException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    exception.getMessage()
+            );
+        }
+
+        invoiceRepository.save(invoice);
+        if (independentBillingEnabled) {
+            var authentication = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+            if (!com.richcomes.garage.auth.security.BillingOwnerAuthorization.permits(authentication, "billing:issue")) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Owner issue permission required");
+            }
+            var actor = (com.richcomes.garage.auth.security.AccountPrincipal) authentication.getPrincipal();
+            // One real completion history record, with the same accepted total.
+            if (invoice.getServiceJobId() == null) {
+                DirectInvoiceService.issueParts(jdbc,invoiceId,actor.accountId());
+            } else if (jdbc.update("""
+                    UPDATE garage.service_history SET invoice_id=?, updated_at=CURRENT_TIMESTAMP
+                    WHERE job_id=? AND vehicle_id=? AND total_cost=? AND invoice_id IS NULL
+                    """, invoiceId, invoice.getServiceJobId(), invoice.getVehicleId(), invoice.getTotalAmount()) != 1) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Completed history and invoice do not reconcile");
+            }
+            auditLog.logEvent(actor.accountId(), "UPDATE", "INVOICE", invoiceId,
+                    "status=DRAFT", "status=ISSUED", "Invoice issued", null);
+        }
+
+        List<InvoiceItem> items =
+                invoiceItemRepository.findByInvoice_IdOrderByIdAsc(invoiceId);
+
+        return toResponse(invoice, items);
+    }
+
+    @Transactional
+    public InvoiceResponse cancelInvoice(Long invoiceId) {
+        if (invoiceId == null || invoiceId <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Invoice ID must be positive"
+            );
+        }
+
+        Invoice invoice = invoiceRepository.findByIdForUpdate(invoiceId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Invoice not found"
+                ));
+
+        try {
+            invoice.cancel();
+        } catch (IllegalStateException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    exception.getMessage()
+            );
+        }
+
+        invoiceRepository.save(invoice);
+
+        List<InvoiceItem> items =
+                invoiceItemRepository.findByInvoice_IdOrderByIdAsc(invoiceId);
+
+        return toResponse(invoice, items);
     }
 }

@@ -105,4 +105,23 @@ public class GRNResponse {
     public void setTotalAmount(BigDecimal totalAmount) {
         this.totalAmount = totalAmount;
     }
+
+    private String invoiceNumber;
+    public String getInvoiceNumber() { return invoiceNumber; }
+    public void setInvoiceNumber(String value) { invoiceNumber=value; }
+    private java.time.LocalDate purchaseDate;
+    public java.time.LocalDate getPurchaseDate() { return purchaseDate; }
+    public void setPurchaseDate(java.time.LocalDate value) { purchaseDate=value; }
+
+
+    private String reversalReason;
+    public String getReversalReason() { return reversalReason; }
+    public void setReversalReason(String value) { reversalReason=value; }
+    private LocalDateTime reversedAt;
+    public LocalDateTime getReversedAt() { return reversedAt; }
+    public void setReversedAt(LocalDateTime value) { reversedAt=value; }
+    private Long recordedBy;
+    public Long getRecordedBy() { return recordedBy; }
+    public void setRecordedBy(Long value) { recordedBy=value; }
+
 }

@@ -50,6 +50,10 @@ public interface AppointmentRepository
             AppointmentStatus status
     );
 
+    // Caller holds the appointment row lock. Do not acquire a Job Card lock here.
+    @Query("SELECT (COUNT(j) > 0) FROM ServiceJob j WHERE j.appointmentId = :id")
+    boolean hasLinkedJob(@Param("id") Long id);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT a FROM Appointment a WHERE a.id = :id")
     Optional<Appointment> findByIdForUpdate(

@@ -5,7 +5,7 @@ import com.richcomes.garage.vehicle.dto.VehicleCreateRequest;
 import com.richcomes.garage.vehicle.dto.VehicleResponse;
 import com.richcomes.garage.vehicle.dto.VehicleUpdateRequest;
 import com.richcomes.garage.vehicle.service.VehicleService;
-
+import org.springframework.web.server.ResponseStatusException;
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
@@ -47,6 +47,13 @@ public class VehicleController {
     @GetMapping("/{id}")
     public ResponseEntity<VehicleResponse> getVehicleById(
             @PathVariable Long id) {
+
+        if (id == null || id <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Valid vehicle ID is required"
+            );
+        }
 
         return ResponseEntity.ok(
                 vehicleService.getVehicleById(id)
