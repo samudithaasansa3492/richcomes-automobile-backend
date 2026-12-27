@@ -7,13 +7,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 /**
- * Refuse to expose the current API without required V23 and V32/V33 schema features.
- * A healthy DB connection alone does not mean the schema supports this release.
- * This checks PostgreSQL metadata without requiring the runtime role to
- * read or mutate the protected public.flyway_schema_history table.
- * <p>
- * This guard is only active for PostgreSQL (production-like) environments.
- * It is disabled for the 'test' profile which uses H2.
+ * Verifies that the PostgreSQL database schema supports
+ * the current application requirements.
+ *
+ * A healthy database connection alone does not guarantee
+ * schema compatibility.
+ *
+ * This guard is disabled for the 'test' profile which uses H2.
  */
 @Component
 @Profile("!test")
@@ -26,6 +26,9 @@ public final class SchemaCompatibilityStartupGuard implements ApplicationRunner 
 
     @Override
     public void run(ApplicationArguments args) {
+
+        // Customer verification schema validation
+
         Integer columnCount = jdbc.queryForObject("""
                 SELECT COUNT(DISTINCT attname)
                 FROM pg_attribute
@@ -35,6 +38,7 @@ public final class SchemaCompatibilityStartupGuard implements ApplicationRunner 
                       'customer_verification_ref', 'customer_verified_email',
                       'customer_password_set_at')
                 """, Integer.class);
+
         Boolean initialChallengeAllowed = jdbc.queryForObject("""
                 SELECT EXISTS (
                     SELECT 1 FROM pg_constraint
@@ -43,16 +47,16 @@ public final class SchemaCompatibilityStartupGuard implements ApplicationRunner 
                       AND pg_get_constraintdef(oid) LIKE '%INITIAL_PASSWORD%'
                 )
                 """, Boolean.class);
+
         if (columnCount == null || columnCount != 5 || !Boolean.TRUE.equals(initialChallengeAllowed)) {
             throw new IllegalStateException(
                     "Richcomes schema is not compatible with this API release. "
-                    + "Apply reviewed V15-V23 separately after verified backup/restore. "
-                    + "Never turn on Flyway in the normal application service to bypass this guard.");
+                            + "Required customer verification columns or recovery constraints are missing. "
+                            + "Prepare the approved database schema before starting the application.");
         }
 
-        // PR #88 maps these fields unconditionally. Disabled notification
-        // providers do not make their entity mappings compatible with V31.
-        // Read PostgreSQL catalogs only; the runtime role need not read Flyway history.
+        // Notification schema validation
+
         Boolean notificationSchemaReady = jdbc.queryForObject("""
                 SELECT COUNT(*) = 4
                 FROM pg_attribute
@@ -67,6 +71,9 @@ public final class SchemaCompatibilityStartupGuard implements ApplicationRunner 
                     OR (attname = 'last_callback_at' AND atttypid = 'timestamptz'::regtype)
                   )
                 """, Boolean.class);
+
+        // Service history schema validation
+
         Boolean historySchemaReady = jdbc.queryForObject("""
                 SELECT EXISTS (
                     SELECT 1 FROM pg_attribute a
@@ -83,12 +90,12 @@ public final class SchemaCompatibilityStartupGuard implements ApplicationRunner 
                       AND e.attname = 'id' AND e.atttypid = 'uuid'::regtype
                 )
                 """, Boolean.class);
+
         if (!Boolean.TRUE.equals(notificationSchemaReady) || !Boolean.TRUE.equals(historySchemaReady)) {
             throw new IllegalStateException(
                     "Richcomes schema is not compatible with this API release: "
-                    + "required V32 notification columns or V33 technician UUID relationship missing. "
-                    + "Stop deployment; obtain separately reviewed migration and backup/restore approval. "
-                    + "Never turn on Flyway in the normal application service to bypass this guard.");
+                            + "Required notification columns or technician UUID relationship are missing. "
+                            + "Prepare the approved database schema before starting the application.");
         }
     }
 }

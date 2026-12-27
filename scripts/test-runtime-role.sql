@@ -1,11 +1,20 @@
--- Only run in isolated PostgreSQL after operator runtime SQL.
+-- Run against a disposable local PostgreSQL database with runtime grants already applied.
+\set ON_ERROR_STOP on
 BEGIN;
+DO $guard$
+BEGIN
+ IF inet_server_addr() IS NOT NULL
+    OR current_database() NOT IN ('richcomes_context', 'richcomes_runtime_restore') THEN
+   RAISE EXCEPTION 'Use a disposable test database over its private Unix socket';
+ END IF;
+END
+$guard$;
 SET LOCAL ROLE richcomes_runtime;
 DO $test$
 DECLARE n int; locked_id bigint; new_id uuid;
 BEGIN
- SELECT count(*) INTO n FROM garage.roles;
- IF n <> 4 THEN RAISE EXCEPTION 'Seed roles not readable'; END IF;
+ SELECT count(*) INTO n FROM garage.roles WHERE code IN ('OWNER', 'CASHIER', 'ADMIN', 'CUSTOMER');
+ IF n <> 4 THEN RAISE EXCEPTION 'Required seed roles not readable'; END IF;
  SELECT id INTO locked_id FROM garage.roles WHERE code='OWNER' FOR UPDATE;
  IF locked_id IS NULL THEN RAISE EXCEPTION 'OWNER lock unavailable'; END IF;
  BEGIN
@@ -23,11 +32,9 @@ BEGIN
    RAISE EXCEPTION 'Audit deletion unexpectedly allowed';
  EXCEPTION WHEN insufficient_privilege THEN NULL;
  END;
- BEGIN
-   PERFORM count(*) FROM public.flyway_schema_history;
+ IF has_table_privilege(current_user, to_regclass('public.flyway_schema_history'), 'SELECT') THEN
    RAISE EXCEPTION 'History read unexpectedly allowed';
- EXCEPTION WHEN insufficient_privilege THEN NULL;
- END;
+ END IF;
  BEGIN
    CREATE TABLE garage.runtime_forbidden(id int);
    RAISE EXCEPTION 'DDL unexpectedly allowed';
@@ -44,7 +51,7 @@ BEGIN
  EXCEPTION WHEN insufficient_privilege THEN NULL;
  END;
  INSERT INTO garage.employees(employee_code,nic,first_name,last_name,phone,position)
- VALUES ('RUNTIME-CI','RUNTIME-CI-NIC','Runtime','Test','0770000000','OWNER') RETURNING id INTO new_id;
+ VALUES ('RUNTIME-TEST','RUNTIME-TEST-NIC','Runtime','Test','0770000000','OWNER') RETURNING id INTO new_id;
  UPDATE garage.employees SET first_name='Changed' WHERE id=new_id;
  IF NOT FOUND THEN RAISE EXCEPTION 'Employee update blocked'; END IF;
  DELETE FROM garage.employees WHERE id=new_id;

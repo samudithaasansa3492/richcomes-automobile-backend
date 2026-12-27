@@ -137,9 +137,8 @@ public boolean isEmailVerified() { return emailVerified; }
 public void setEmailVerified(boolean emailVerified) { this.emailVerified = emailVerified; }
 ```
 
-**Migration needed:**
+**Proposed schema contract:**
 ```sql
--- VXX__add_customer_consent_verification.sql
 ALTER TABLE garage.customers
     ADD COLUMN sms_consent BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN email_consent BOOLEAN NOT NULL DEFAULT FALSE,
@@ -407,7 +406,7 @@ Modified: 8 files (Member 06 core services)
 New: 4 production classes, 1 adapter, 1 document, 13 test files
 Tests: 230 passing
 No other members' files modified
-No Flyway migrations applied
+No database schema changes were applied
 No security config changed
 ```
 

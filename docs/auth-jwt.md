@@ -1,20 +1,17 @@
-# Login and JWT phase
+# Login and JWT authentication
 
-## Scope and startup boundary
+## Startup configuration
 
-This phase adds login and bearer-token authentication. It does not apply migrations,
-seed roles/permissions/accounts, provision an administrator, or add account-management
-HTTP endpoints. V12 remains subject to shared database approval. Do not start the
-application with shared database credentials before that approval: Flyway is enabled.
-
-Required external configuration (no default keys or automatic key generation):
+The API requires an approved PostgreSQL database with a compatible `garage` schema and explicit JWT configuration. Supply a matching key pair using the file settings or both protected PEM values.
 
 | Environment variable | Value |
 | --- | --- |
 | JWT_ISSUER | Stable issuer identifier, typically an application URL |
 | JWT_AUDIENCE | Stable API identifier |
 | JWT_PUBLIC_KEY_LOCATION | Spring resource URL for an external X.509 public PEM, e.g. file:/secure/richcomes-public.pem |
-| JWT_PRIVATE_KEY_LOCATION | Spring resource URL for an external PKCS#8 private PEM, e.g. file:/secure/richcomes-private.pem |
+| JWT_PRIVATE_KEY_LOCATION | Spring resource URL for an external PKCS#8 private PEM |
+| JWT_PUBLIC_KEY_PEM_BASE64 | Protected base64-encoded X.509 public PEM when using environment-backed keys |
+| JWT_PRIVATE_KEY_PEM_BASE64 | Protected base64-encoded PKCS#8 private PEM when using environment-backed keys |
 
 Use a matching RSA pair of at least 2048 bits. Keep the private key outside the
 repository, restrict file permissions, and supply it through deployment secrets.
@@ -44,7 +41,7 @@ from toString output; do not enable HTTP request/response body logging for auth.
 
 ## Token validation and current authorization
 
-- RS256 only. The JWT contains sub (account ID), iss, aud, iat, nbf, exp and jti.
+- RS256 only. The JWT contains `sub` (account ID), `iss`, `aud`, `iat`, `nbf`, `exp`, `jti` and `cv` (credential version).
 - Lifetime is exactly 15 minutes; validation uses zero clock skew. Keep server clocks
   synchronized. Missing required claims, invalid/overflowing subjects, wrong
   issuer/audience/signature, future or expired tokens are rejected.
@@ -69,23 +66,13 @@ from toString output; do not enable HTTP request/response body logging for auth.
 | POST | /api/employees | employee:create |
 | PUT | /api/employees/{id} | employee:update |
 | PATCH | /api/employees/{id}/deactivate | employee:deactivate |
-| Any | All other routes/methods | Denied |
+| GET | /actuator/health/liveness and /actuator/health/readiness | Public, minimal health status |
 
-OWNER has no implicit bypass; its database role must have explicit permissions.
-Other team modules, health endpoints and Swagger are denied until explicitly mapped.
-Review those mappings with the team before deployment. No cross-origin frontend
-allowlist is configured yet. Permission checks here are action-level; requirements
-for record-level access restrictions need separate implementation.
+Other approved routes are enforced by [SecurityConfig](../src/main/java/com/richcomes/garage/auth/config/SecurityConfig.java). Unmatched methods and routes are denied. OWNER access depends on explicit permissions. Review object-level authorization in the relevant service before exposing a workflow.
 
 ## Logout and revocation limitations
 
-There is no server logout endpoint, refresh token, token denylist or session table.
-Client logout only discards its token. A copied token can remain valid until expiry.
-Account/employee disable blocks subsequent requests while disabled; re-enabling
-before token expiry can make an old token usable again. A password change does not
-revoke tokens. Do not describe this phase as immediate per-session revocation.
-Replacing the configured key invalidates old tokens after rollout, but coordinated
-key rotation, refresh rotation and session revocation remain future work.
+Client logout discards its token. The API has no logout endpoint or refresh token and a copied token can remain valid until expiry. Account and employee eligibility is rechecked on each request. Password reset increments the credential version and invalidates earlier tokens. Use an approved signing-key rotation plan for changing deployed keys.
 
 ## Isolated validation
 
@@ -94,14 +81,4 @@ key rotation, refresh rotation and session revocation remain future work.
 ./mvnw -Dtest=IdentityModelTest,IdentityPersistenceTest,UserAccountServiceTest,JwtTokenTest,AuthenticationServiceTest,SecurityFlowTest test
 ```
 
-Expected test count: 66 (30 prior tests plus 36 new tests). Always use actual results.
-The new tests generate RSA keys in memory, use a fixed clock and mocked repositories,
-and exercise the real JWT encoder/decoder, security filter chain and auth controller.
-SecurityFlowTest uses employee route probes to check permissions; it does not test
-real Employee CRUD integration. IdentityPersistenceTest continues to use private H2.
-None of these contexts load application.properties, .env, Flyway or Supabase.
-
-This does not validate full application startup, shared PostgreSQL integration,
-existing modules' full test suite, key deployment or production readiness. Check
-remaining role provisioning, administrator lockout protection, rate limiting,
-frontend CORS and revocation requirements before production use.
+These checks exercise JWT handling, authorization, and identity persistence using mock repositories or private H2 fixtures. For the Spring application context and PostgreSQL integration, see [test database safety](test-database-safety.md).

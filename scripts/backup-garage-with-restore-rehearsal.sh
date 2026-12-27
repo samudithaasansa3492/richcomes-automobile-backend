@@ -1,142 +1,105 @@
 #!/usr/bin/env bash
-# Read-only shared-DB export + restore rehearsal into a disposable, isolated PostgreSQL.
-# Never run migrations or touch data on the source. Requires a write freeze.
+# Export application data read-only and verify a restore in a fresh native PostgreSQL cluster.
 set -euo pipefail
 set +x
 umask 077
 
 die() { printf 'STOP: %s\n' "$*" >&2; exit 2; }
-for tool in psql pg_dump pg_restore docker sha256sum mktemp realpath python3; do
+[[ $# == 0 ]] || die "Configure the source with PGHOST, PGPORT, PGDATABASE and PGUSER"
+[[ "${PGPORT:-}" =~ ^[1-9][0-9]{0,4}$ ]] && (( PGPORT <= 65535 )) ||
+  die "Set the source PGPORT explicitly"
+[[ "${PGDATABASE:-}" =~ ^[A-Za-z0-9_.-]+$ && "${PGUSER:-}" =~ ^[A-Za-z0-9_.-]+$ ]] ||
+  die "Set the source PGDATABASE and PGUSER explicitly"
+[[ "${RICHCOMES_CONFIRM_SOURCE:-}" == "${PGHOST:-}:$PGPORT/$PGDATABASE" ]] ||
+  die "Confirm the exact source as RICHCOMES_CONFIRM_SOURCE=host:port/database"
+[[ "${RICHCOMES_WRITES_PAUSED:-}" == YES ]] ||
+  die "Pause source writes and DDL, then set RICHCOMES_WRITES_PAUSED=YES"
+
+source_connection=(env -i "PATH=$PATH" "PGHOST=${PGHOST:-}" "PGPORT=$PGPORT"
+  "PGDATABASE=$PGDATABASE" "PGUSER=$PGUSER" PGCONNECT_TIMEOUT=10 PGGSSENCMODE=disable
+  "PGOPTIONS=-c default_transaction_read_only=on")
+if [[ "${PGHOST:-}" == /* && "$PGHOST" != *,* && -d "$PGHOST" ]]; then
+  source_connection+=(PGSSLMODE=disable)
+else
+  [[ "${PGHOST:-}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && "${PGSSLMODE:-}" == verify-full ]] ||
+    die "Use a local Unix socket or a single TCP host with PGSSLMODE=verify-full"
+  [[ "${PGSSLROOTCERT:-}" == /* && -r "$PGSSLROOTCERT" ]] ||
+    die "Set PGSSLROOTCERT to an absolute readable CA certificate path"
+  source_connection+=(PGSSLMODE=verify-full "PGSSLROOTCERT=$PGSSLROOTCERT")
+fi
+if [[ -n "${PGPASSFILE:-}" ]]; then
+  [[ "$PGPASSFILE" == /* && -f "$PGPASSFILE" && ! -L "$PGPASSFILE" && -O "$PGPASSFILE" &&
+     "$(stat -c '%a' -- "$PGPASSFILE")" == 600 ]] || die "Use a private mode-0600 PGPASSFILE"
+fi
+source_connection+=("PGPASSFILE=${PGPASSFILE:-/dev/null}")
+
+[[ "${RICHCOMES_BACKUP_DIR:-}" == /* && -d "$RICHCOMES_BACKUP_DIR" &&
+   ! -L "$RICHCOMES_BACKUP_DIR" && -O "$RICHCOMES_BACKUP_DIR" &&
+   "$(stat -c '%a' -- "$RICHCOMES_BACKUP_DIR")" == 700 ]] ||
+  die "Set RICHCOMES_BACKUP_DIR to an existing private absolute directory (mode 0700)"
+dest="$(realpath -- "$RICHCOMES_BACKUP_DIR")"
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+case "$dest" in "$repo"|"$repo"/*) die "Backup directory must be outside the repository" ;; esac
+for tool in psql pg_dump pg_restore initdb pg_ctl sha256sum; do
   command -v "$tool" >/dev/null || die "Required tool missing: $tool"
 done
-docker info >/dev/null 2>&1 || die "Docker daemon must be available"
 
-PROJECT_REF="iehuxwbrwfysgujaqagj"
-[[ "${RICHCOMES_CONFIRM_PROJECT:-}" == "$PROJECT_REF" ]] ||
-  die "Set RICHCOMES_CONFIRM_PROJECT=$PROJECT_REF after verifying the target project"
-[[ "${RICHCOMES_WRITES_PAUSED:-}" == "YES" ]] ||
-  die "Arrange a maintenance window / freeze source writes, then set RICHCOMES_WRITES_PAUSED=YES"
-[[ "${PGDATABASE:-}" == "postgres" && "${PGPORT:-}" == "5432" ]] ||
-  die "PGDATABASE=postgres and PGPORT=5432 are required"
-[[ "${PGSSLMODE:-}" =~ ^(require|verify-ca|verify-full)$ ]] ||
-  die "Use TLS (PGSSLMODE=require, verify-ca or verify-full)"
-[[ -n "${PGHOST:-}" && -n "${PGUSER:-}" ]] ||
-  die "Specify the source through PGHOST and PGUSER; use a private password file"
-if [[ "$PGHOST" != "db.$PROJECT_REF.supabase.co" ]]; then
-  [[ "$PGHOST" == *.pooler.supabase.com && "$PGUSER" == "postgres.$PROJECT_REF" ]] ||
-    die "Connection must be direct or a session pooler for the exact confirmed Supabase project"
-fi
-[[ -n "${RICHCOMES_BACKUP_DIR:-}" && "$RICHCOMES_BACKUP_DIR" == /* ]] ||
-  die "RICHCOMES_BACKUP_DIR must be an existing, absolute private directory outside Git"
-[[ -d "$RICHCOMES_BACKUP_DIR" && ! -L "$RICHCOMES_BACKUP_DIR" ]] ||
-  die "Backup directory must be a real directory, not a symlink"
-dest="$(realpath "$RICHCOMES_BACKUP_DIR")"
-repo="$(realpath "$(dirname "${BASH_SOURCE[0]}")/..")"
-case "$dest" in "$repo"|"$repo"/*) die "Do not save customer backups inside the repository" ;; esac
-[[ -w "$dest" ]] || die "Backup destination is not writable"
+# Compare names and exact row counts for all ordinary and partitioned garage tables.
+write_counts() {
+  "$@" psql -X -w -qAt -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL search_path = pg_catalog;
+SELECT format('SELECT json_build_array(%L, count(*)) FROM ONLY %I.%I',
+              c.relname, n.nspname, c.relname)
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'garage' AND c.relkind IN ('r', 'p')
+ORDER BY c.relname COLLATE "C"
+\gexec
+COMMIT;
+SQL
+}
 
-# Verify project schema/history, using only reads. Never output credentials/data.
-preflight_sql="SELECT
-  (SELECT count(*) FROM public.flyway_schema_history WHERE success)::text || ':' ||
-  COALESCE((SELECT max(version::int) FROM public.flyway_schema_history
-            WHERE success AND version ~ '^[0-9]+$'),0)::text"
-before="$(psql -X -qAt -v ON_ERROR_STOP=1 -c "$preflight_sql")" ||
-  die "Cannot verify source Flyway history"
-[[ "$before" =~ ^[0-9]+:[0-9]+$ ]] || die "Unexpected Flyway history response"
-[[ "${before##*:}" == "14" ]] ||
-  die "This pre-V15 backup procedure is gated for current V14 source, found $before"
-printf 'Verified source project and Flyway state: %s\n' "$before"
-# A matching version number alone is not enough: refuse silently rewritten
-# historical SQL before exporting or attempting a release.
-bash "$repo/scripts/check-shared-flyway-history-readonly.sh"
-
-# A dedicated private folder only becomes the final deliverable after the restore test.
-scratch="$(mktemp -d "$dest/.richcomes-unverified.XXXXXXXX")"
-container="richcomes-rehearsal-$(basename "$scratch" | tr -cd 'a-zA-Z0-9')"
+source "$repo/scripts/local-postgres.sh"
+pg_port=5432
+scratch=''
+pg_work="$(mktemp -d /tmp/richcomes-restore.XXXXXXXX)"
+pg_data="$pg_work/data"
 cleanup() {
-  docker rm -f "$container" >/dev/null 2>&1 || true
-  if [[ -n "${scratch:-}" && -d "$scratch" ]]; then rm -rf -- "$scratch"; fi
+  if [[ -d "$pg_work" ]]; then cleanup_local_postgres || return 1; fi
+  if [[ -n "$scratch" ]]; then rm -rf -- "$scratch"; fi
 }
 trap cleanup EXIT
+scratch="$(mktemp -d "$dest/.unverified.XXXXXXXX")"
+pg_data="$scratch/rehearsal"
 
-# Application-only backup: all garage schema objects and rows, plus separate
-# public Flyway history. Does NOT claim to capture Supabase Auth/Storage/internal
-# schemas, storage objects, project settings or global role definitions.
-pg_dump --format=custom --no-owner --no-acl \
-  --lock-wait-timeout=5000 --schema=garage --file="$scratch/garage.dump"
-pg_dump --format=custom --no-owner --no-acl \
-  --lock-wait-timeout=5000 --table=public.flyway_schema_history \
-  --file="$scratch/flyway-history.dump"
-pg_restore --list "$scratch/garage.dump" >/dev/null
-pg_restore --list "$scratch/flyway-history.dump" >/dev/null
-[[ -s "$scratch/garage.dump" && -s "$scratch/flyway-history.dump" ]] ||
-  die "Backup files missing or empty"
+write_counts "${source_connection[@]}" > "$scratch/table-counts.jsonl"
+[[ -s "$scratch/table-counts.jsonl" ]] || die "Source garage schema has no visible base tables"
+"${source_connection[@]}" pg_dump --no-password --format=custom --no-owner --no-acl \
+  --lock-wait-timeout=5s --schema=garage --file="$scratch/garage.dump"
+pg_restore --list -- "$scratch/garage.dump" >/dev/null
 
-# A plain PostgreSQL 17 container is deliberately disconnected from all networks.
-# It has only synthetic credentials and NO source database configuration.
-test_password="synthetic-$(date +%s)-$RANDOM-$RANDOM"
-docker run --rm -d --network none --name "$container" \
-  --tmpfs /var/lib/postgresql/data:rw,nosuid,size=1024m \
-  -e "POSTGRES_PASSWORD=$test_password" -e POSTGRES_USER=postgres \
-  -e POSTGRES_DB=postgres postgres:17.12 >/dev/null ||
-  die "Cannot start isolated PostgreSQL 17 restore container"
+write_counts "${source_connection[@]}" > "$pg_work/source-after.jsonl"
+cmp -s "$scratch/table-counts.jsonl" "$pg_work/source-after.jsonl" ||
+  die "Source table names or counts changed during export"
+start_local_postgres "$pg_port"
+local_pg pg_restore --no-password --exit-on-error --no-owner --no-acl \
+  --dbname=postgres -- "$scratch/garage.dump"
+write_counts local_pg > "$pg_work/restored.jsonl"
+cmp -s "$scratch/table-counts.jsonl" "$pg_work/restored.jsonl" ||
+  die "Restored table names or counts differ from the source"
+cleanup_local_postgres
 
-ready=0
-for _ in $(seq 1 100); do
-  if docker exec "$container" psql -X -qAt -U postgres -d postgres \
-      -c 'SELECT 1' 2>/dev/null | grep -qx '1'; then ready=1; break; fi
-  sleep 0.5
-done
-[[ "$ready" == 1 ]] || die "Isolated restore server did not become ready"
-docker exec "$container" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres \
-  -c 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;' >/dev/null
-docker cp "$scratch/garage.dump" "$container:/tmp/garage.dump"
-docker cp "$scratch/flyway-history.dump" "$container:/tmp/flyway-history.dump"
-docker exec "$container" pg_restore -U postgres -d postgres \
-  --no-owner --no-acl --exit-on-error /tmp/garage.dump >/dev/null
-docker exec "$container" pg_restore -U postgres -d postgres \
-  --no-owner --no-acl --exit-on-error /tmp/flyway-history.dump >/dev/null
-
-after="$(docker exec "$container" psql -X -qAt -v ON_ERROR_STOP=1 \
-  -U postgres -d postgres -c "$preflight_sql")"
-[[ "$before" == "$after" ]] || die "Restored Flyway history differs from source"
-# All 21 V14 garage tables, including suppliers, GRN items and stock categories,
-# are counted exactly. A newly added table or missing table stops the backup.
-count_file="$repo/scripts/garage-v14-exact-counts.sql"
-source_table_total="$(psql -X -qAt -v ON_ERROR_STOP=1 \
-  -c "SELECT count(*) FROM information_schema.tables WHERE table_schema='garage' AND table_type='BASE TABLE'")"
-[[ "$source_table_total" == "21" ]] || die "Unexpected source garage table count: $source_table_total"
-original_counts="$(psql -X -qAt -v ON_ERROR_STOP=1 -f "$count_file")"
-[[ "$original_counts" =~ ^[0-9]+(:[0-9]+){20}$ ]] || die "Source table counts unavailable"
-docker cp "$count_file" "$container:/tmp/garage-v14-exact-counts.sql"
-restored_counts="$(docker exec "$container" psql -X -qAt -v ON_ERROR_STOP=1 \
-  -U postgres -d postgres -f /tmp/garage-v14-exact-counts.sql)"
-[[ "$original_counts" == "$restored_counts" ]] ||
-  die "Restored key table counts differ; check active source writers"
-[[ "$(psql -X -qAt -v ON_ERROR_STOP=1 -c "$preflight_sql")" == "$before" ]] ||
-  die "Source Flyway history changed during backup"
-
+printf '%s\n' 'SCOPE=garage schema and data' \
+  'EXCLUDES=owners, ACLs, global roles and database objects outside garage' \
+  'RESTORE_TEST=passed on a private socket-only PostgreSQL cluster' \
+  "DATE_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$scratch/manifest.txt"
 (
   cd "$scratch"
-  sha256sum garage.dump flyway-history.dump > SHA256SUMS
-  sha256sum --check SHA256SUMS >/dev/null
+  sha256sum garage.dump table-counts.jsonl manifest.txt > SHA256SUMS
+  sha256sum --check SHA256SUMS
 )
-printf 'Source schema/Flyway restoration PASS on isolated PostgreSQL 17.\n'
-printf '%s\n' \
-  "PROJECT_REF=$PROJECT_REF" \
-  "FLYWAY_HISTORY=$before" \
-  "BACKUP_FORMAT_VERSION=3" \
-  "APP_ROW_COUNTS=$original_counts" \
-  "SCOPE=garage schema + public.flyway_schema_history only" \
-  "RESTORE_TEST=isolated_postgres17_pass" \
-  "OFFSITE_COPY=NOT_VERIFIED" \
-  "DATE_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$scratch/manifest.txt"
-
-final="$dest/richcomes-app-backup-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM"
-[[ ! -e "$final" ]] || die "Refusing to overwrite an existing backup directory"
-mv -- "$scratch" "$final"
-scratch=""
-chmod 700 "$final"
-chmod 600 "$final/"*
-printf 'LOCAL BACKUP + ISOLATED RESTORE VERIFIED: %s\n' "$final"
-printf 'RELEASE STILL BLOCKED: encrypt and copy off-site, verify retrieval, review other Supabase-managed resources, and record DBA sign-off.\n'
+final="$dest/richcomes-app-backup-$(date -u +%Y%m%dT%H%M%SZ)-${scratch##*.}"
+mv -T --no-clobber -- "$scratch" "$final"
+[[ ! -e "$scratch" ]] || die "Refusing to overwrite an existing backup directory"
+scratch=''
+printf 'PASS: garage backup and local restore verified at %s\n' "$final"

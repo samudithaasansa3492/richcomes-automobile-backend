@@ -2,8 +2,7 @@
 
 ## Scope and boundaries
 
-V20 adds independent `TECHNICAL` accounts with no garage Employee. Existing accounts
-remain `BUSINESS`; nothing silently converts a client account into a developer.
+Independent `TECHNICAL` accounts have no linked employee. They are separate from `BUSINESS` staff accounts.
 Only an enabled technical identity with exactly the ADMIN role authenticates as a
 technical user. It receives the explicit `technical:recovery` permission, regardless
 of accidental business grants. Adding OWNER/CASHIER to a technical account makes it
@@ -18,12 +17,11 @@ impersonation, password-setting or role-escalation capability is exposed to ADMI
 
 ## Operator provisioning
 
-Apply approved V1–V20 migrations first. Use the existing standalone provisioning
-classpath arrangement in `first-admin-provisioning.md`, replacing its entry point
+Use an approved PostgreSQL schema with technical accounts, recovery tables, and role seeds. Follow the [standalone build and classpath setup](first-admin-provisioning.md), replacing its entry point
 with `com.richcomes.provisioning.DeveloperAdminCommand`:
 
 ```
-java -cp 'target/classes:target/dependency/*' com.richcomes.provisioning.DeveloperAdminCommand --config /absolute/path/to/target.properties
+java -cp 'target/classes:target/provisioning-lib/*' com.richcomes.provisioning.DeveloperAdminCommand --config /absolute/path/to/target.properties
 ```
 
 This requires a real terminal, the explicit `CREATE DEVELOPER ADMIN` confirmation,
@@ -32,8 +30,7 @@ command line or in config files. The target parser and TLS/timeout rules are the
 same as the owner operator command. No Employee UUID is requested. A transaction
 creates the account, its sole ADMIN assignment and a fixed audit event. Any failure
 rolls them all back. It never overwrites an existing username. Secret input arrays
-are cleared on all exits. No Spring startup, Flyway invocation or initial email
-verification happens in the command. The developer enrolls their own verified email
+are cleared on all exits. The standalone command provisions the identity. The developer enrolls their own verified email
 after login. Keep infrastructure operator access and its human audit trail separate
 from application permissions; this audit event records an external operator, not a
 claimed application actor.
@@ -69,8 +66,7 @@ account, matching credential version and unchanged verified destination. It cann
 enable accounts, reactivate Employees or change roles. Reset increments credential
 version, so prior JWTs are rejected on their next request. Legacy JWTs without `cv`
 work only at version zero until expiry or the first revocation. A JPA row version
-prevents concurrent ordinary updates overwriting recovered credentials. All app
-nodes must use V20-capable code before creating independent technical accounts.
+prevents concurrent ordinary updates overwriting recovered credentials. Use compatible application code across nodes before creating independent technical accounts.
 
 Audit rows contain only fixed event codes, actor/target IDs and timestamps, never
 addresses, credentials or tokens. Audit writes are in the same transaction as the
@@ -99,8 +95,7 @@ the matching endpoint. Do not consume a token via GET or automatically submit re
 on page load (email scanners must not spend tokens). Password confirmation belongs
 in the client UI; the backend enforces 15–72 characters and at most 72 UTF-8 bytes.
 Request/body logging must not record these sensitive endpoints. After reset, direct
-the recipient to normal login. The frontend and production SMTP setup are separate
-deployment work, not performed by this backend change.
+the recipient to normal login. The backend includes the [same-origin setup and recovery page](verified-customer-onboarding.md#first-party-https-account-setuprecovery-page-shipping-code-deployment-still-required). Verify delivery and HTTPS separately in the approved environment.
 
 ## Validation status
 
@@ -108,13 +103,13 @@ deployment work, not performed by this backend change.
 See [isolated validation evidence](validation-evidence-2026-11-15.md) for observed checks, precise boundaries and rollout limitations. These results supersede the earlier pre-fix validation notes for commit `2b39df1`.
 
 - Java 21 compilation and 153 selected tests: **passed**, zero failures/errors/skips, using `scripts/validate-developer-recovery.py`.
-- Disposable PostgreSQL 17.12: V1–V15 Flyway fresh and legacy upgrade validation; identity/RLS constraints and seed checks **passed**.
+- Disposable PostgreSQL 17.12 identity constraints, RLS and role seed checks **passed** on that revision.
 - Real interactive technical ADMIN provisioning and duplicate refusal; real HTTP login, technical/business separation, JWT revocation **passed**.
 - Recovery transactions on PostgreSQL: single-use token concurrency, delivery rollback, verified-email logic **passed**.
 - HTTP recovery disabled and enabled flows, including email confirmation, cooldown, reset and JWT revocation **passed** with capture-only mail delivery.
 - Local STARTTLS transport: trusted TLS delivered; untrusted certificate and missing STARTTLS were rejected. Real provider-specific email delivery **not yet validated**.
 - PostgreSQL OWNER provisioning race and last-active-OWNER access-removal race **passed** with observed blocking locks.
 
-These were developer-supplied Codespaces outputs, including temporary one-off integration harnesses, not a statement that all checks are checked into CI or that shared Supabase has been changed. **Production release still requires explicit schema approval, migration/data review, deployment configuration, frontend integration, abuse controls, external SMTP verification, CI and operational review.**
+These historical results used developer-supplied isolated outputs and temporary integration harnesses. Release still requires compatible schema and data, reviewed deployment settings, abuse controls and external SMTP verification.**
 
 Run `python3 scripts/validate-developer-recovery.py <reviewed-full-commit-sha>` in a clean Java 21 checkout to reproduce the selected regression suite. Before production, repeat applicable integration tests against an approved nonproduction environment. Never use the shared Supabase database to replay disposable-test setup.

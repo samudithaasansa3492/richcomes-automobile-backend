@@ -36,8 +36,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Tests JPA mappings and repositories against a private H2 database.
- * Does not load GarageApplication, application.properties, Flyway or any external DB URL.
- * PostgreSQL migration syntax and grants require a separate PostgreSQL validation.
+ * Does not load GarageApplication, application.properties or any external DB URL.
+ * PostgreSQL schema compatibility and grants require a separate PostgreSQL validation.
  */
 @SpringJUnitConfig(IdentityPersistenceTest.TestConfiguration.class)
 @Transactional

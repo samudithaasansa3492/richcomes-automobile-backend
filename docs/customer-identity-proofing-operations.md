@@ -36,8 +36,8 @@
 - [ ] Evidence custodian demonstrates an access-controlled case registry, retention policy, and permitted reference format.
 - [ ] Approved HTTPS origin serves `/account-setup.html`, compatible with all three SMTP recovery purposes.
 - [ ] Reviewed SMTP sender/recipient/domain, no uncontrolled mail logs, tested resend/expiry/replay and abuse safeguards.
-- [ ] Shared DB V15–V23 rollout approved with a retrieved, encrypted off-site backup and independently tested restore.
-- [ ] Independent security reviewer validates the workflow and verifies a real case, without copying raw ID documents into CI.
+- [ ] The target schema is approved and the encrypted off-site backup has been retrieved and independently restored.
+- [ ] Independent security reviewer validates the workflow and verifies a real case, without copying raw ID documents into test artifacts.
 - [ ] Record sign-off from the actual accountable business/security owners. A general chat approval to code changes is not evidence that these external controls have been deployed.
 
-Related: [Issue #32](https://github.com/samudithaasansa3492/richcomes-automobile-backend/issues/32), [verification API](verified-customer-onboarding.md), [shared DB release gate](shared-supabase-backup-restore.md).
+Related: [Issue #32](https://github.com/samudithaasansa3492/richcomes-automobile-backend/issues/32), [verification API](verified-customer-onboarding.md), [database backup and restore](database-backup-restore.md).
