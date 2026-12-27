@@ -118,7 +118,7 @@ public final class DatabaseSafetyGuard implements EnvironmentPostProcessor, Orde
             if (!pgOptIn || !url.matches("^jdbc:postgresql://127[.]0[.]0[.]1:[0-9]{1,5}/richcomes_context[?]sslmode=disable$")
                     || !"org.postgresql.Driver".equals(driver)
                     || !"org.hibernate.dialect.PostgreSQLDialect".equals(dialect)
-                    || !"postgres".equals(env.getProperty("spring.datasource.username", ""))
+                    || !"richcomes_runtime".equals(env.getProperty("spring.datasource.username", ""))
                     || !env.getProperty("spring.datasource.password", "").matches("synthetic-[0-9]+-[0-9]+-[0-9]+")
                     || !"none".equals(ddl))
 

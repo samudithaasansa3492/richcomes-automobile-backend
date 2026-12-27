@@ -9,6 +9,7 @@ BEGIN
  END IF;
 END
 $guard$;
+CREATE TABLE public.runtime_protected_probe (id integer);
 SET LOCAL ROLE richcomes_runtime;
 DO $test$
 DECLARE n int; locked_id bigint; new_id uuid;
@@ -17,6 +18,15 @@ BEGIN
  IF n <> 4 THEN RAISE EXCEPTION 'Required seed roles not readable'; END IF;
  SELECT id INTO locked_id FROM garage.roles WHERE code='OWNER' FOR UPDATE;
  IF locked_id IS NULL THEN RAISE EXCEPTION 'OWNER lock unavailable'; END IF;
+ IF NOT has_database_privilege(current_user, current_database(), 'CONNECT')
+    OR has_database_privilege(current_user, current_database(), 'CREATE')
+    OR (current_database() = 'richcomes_context'
+      AND has_database_privilege(current_user, current_database(), 'TEMP'))
+    OR has_schema_privilege(current_user, 'public', 'CREATE')
+    OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user
+      AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls OR rolreplication)) THEN
+   RAISE EXCEPTION 'Unexpected database or role privileges';
+ END IF;
  BEGIN
    UPDATE garage.roles SET id=id WHERE id=locked_id;
    RAISE EXCEPTION 'Role edit unexpectedly allowed';
@@ -32,12 +42,27 @@ BEGIN
    RAISE EXCEPTION 'Audit deletion unexpectedly allowed';
  EXCEPTION WHEN insufficient_privilege THEN NULL;
  END;
+ BEGIN
+   UPDATE garage.account_permission_audit SET granted = false;
+   RAISE EXCEPTION 'Audit update unexpectedly allowed';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+ BEGIN
+   PERFORM id FROM public.runtime_protected_probe;
+   RAISE EXCEPTION 'Protected table read unexpectedly allowed';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
  IF has_table_privilege(current_user, to_regclass('public.flyway_schema_history'), 'SELECT') THEN
    RAISE EXCEPTION 'History read unexpectedly allowed';
  END IF;
  BEGIN
    CREATE TABLE garage.runtime_forbidden(id int);
    RAISE EXCEPTION 'DDL unexpectedly allowed';
+ EXCEPTION WHEN insufficient_privilege THEN NULL;
+ END;
+ BEGIN
+   CREATE SCHEMA runtime_forbidden;
+   RAISE EXCEPTION 'Schema creation unexpectedly allowed';
  EXCEPTION WHEN insufficient_privilege THEN NULL;
  END;
  BEGIN

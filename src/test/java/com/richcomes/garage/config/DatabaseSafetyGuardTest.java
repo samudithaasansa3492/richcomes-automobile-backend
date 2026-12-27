@@ -20,7 +20,7 @@ class DatabaseSafetyGuardTest {
         e.setActiveProfiles("isolated-pg");
         return e.withProperty("spring.datasource.url", "jdbc:postgresql://127.0.0.1:54321/richcomes_context?sslmode=disable")
                 .withProperty("spring.datasource.driver-class-name", "org.postgresql.Driver")
-                .withProperty("spring.datasource.username", "postgres")
+                .withProperty("spring.datasource.username", "richcomes_runtime")
                 .withProperty("spring.datasource.password", "synthetic-1-2-3")
                 .withProperty("spring.jpa.properties.hibernate.dialect", "org.hibernate.dialect.PostgreSQLDialect")
                 .withProperty("spring.jpa.hibernate.ddl-auto", "none");
@@ -103,6 +103,9 @@ class DatabaseSafetyGuardTest {
 
     @Test void isolatedPostgresRequiresOptInExactTargetAndMatchingDialect() {
         assertDoesNotThrow(() -> DatabaseSafetyGuard.verify(pg(), true, true));
+        assertThrows(IllegalStateException.class,
+                () -> DatabaseSafetyGuard.verify(
+                        pg().withProperty("spring.datasource.username", "postgres"), true, true));
 
         assertThrows(IllegalStateException.class,
                 () -> DatabaseSafetyGuard.verify(pg(), true, false));
