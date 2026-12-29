@@ -6,9 +6,10 @@ import com.richcomes.garage.customer.dto.CustomerResponse;
 import com.richcomes.garage.customer.dto.CustomerUpdateRequest;
 import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.customer.enums.CustomerStatus;
-import com.richcomes.garage.customer.enums.CustomerType;
 import com.richcomes.garage.customer.repository.CustomerRepository;
-
+import com.richcomes.garage.auth.service.CustomerContactSecurityService;
+import com.richcomes.garage.auth.security.AccountPrincipal;
+import java.util.Objects;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,47 +22,42 @@ import java.util.Locale;
 @Transactional
 public class CustomerService {
 
-    private final CustomerRepository customerRepository;
+    private static final String CUSTOMER_CODE_PREFIX = "CUS-";
 
-    public CustomerService(CustomerRepository customerRepository) {
+    private final CustomerRepository customerRepository;
+    private final CustomerContactSecurityService customerContactSecurityService;
+
+    public CustomerService(
+            CustomerRepository customerRepository,
+            CustomerContactSecurityService customerContactSecurityService) {
+
         this.customerRepository = customerRepository;
+        this.customerContactSecurityService = customerContactSecurityService;
     }
 
     public CustomerResponse createCustomer(CustomerCreateRequest request) {
 
-        if (request == null || request.getCustomerType() == null) {
+        if (request == null) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Customer type is required"
+                    "Customer data is required"
             );
         }
 
         Customer customer = new Customer();
 
-        customer.setCustomerType(request.getCustomerType());
         customer.setName(request.getName().trim());
         customer.setAddress(request.getAddress().trim());
         customer.setMobile(request.getMobile().trim());
         customer.setOfficeNumber(normalizeOptional(request.getOfficeNumber()));
         customer.setEmail(normalizeOptional(request.getEmail()));
-        customer.setCity(request.getCity().trim());
         customer.setVatNumber(normalizeOptional(request.getVatNumber()));
         customer.setCreditLimit(request.getCreditLimit());
         customer.setStatus(CustomerStatus.ACTIVE);
 
-        if (request.getCustomerType() == CustomerType.PERSONAL) {
-
-            if (request.getNic() == null || request.getNic().isBlank()) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "NIC is required for personal customers"
-                );
-            }
-
-            String normalizedNic = request.getNic()
-                    .trim()
-                    .toUpperCase(Locale.ROOT);
-
+        String nic = normalizeOptional(request.getNic());
+        if (nic != null) {
+            String normalizedNic = nic.toUpperCase(Locale.ROOT);
             if (customerRepository.existsByNic(normalizedNic)) {
                 throw new ResponseStatusException(
                         HttpStatus.CONFLICT,
@@ -70,10 +66,6 @@ public class CustomerService {
             }
 
             customer.setNic(normalizedNic);
-
-        } else if (request.getCustomerType() == CustomerType.COMPANY) {
-
-            customer.setNic(null);
         }
 
         Customer savedCustomer = customerRepository.save(customer);
@@ -147,9 +139,55 @@ public class CustomerService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<CustomerResponse> searchCustomers(String query) {
+        String term = normalizeOptional(query);
+        if (term == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Customer search query is required");
+        }
+
+        if (term.regionMatches(true, 0, CUSTOMER_CODE_PREFIX, 0, CUSTOMER_CODE_PREFIX.length())) {
+            return searchByCustomerCode(term);
+        }
+
+        if (term.matches("[0-9]+")) {
+            return customerRepository.findByNameContainingIgnoreCaseOrMobileContaining(term, term)
+                    .stream()
+                    .map(this::mapToResponse)
+                    .toList();
+        }
+
+        return searchCustomersByName(term);
+    }
+
+    private List<CustomerResponse> searchByCustomerCode(String code) {
+        String idPart = code.substring(CUSTOMER_CODE_PREFIX.length());
+        if (!idPart.matches("[0-9]{3,19}")) {
+            return List.of();
+        }
+
+        long id;
+        try {
+            id = Long.parseLong(idPart);
+        } catch (NumberFormatException exception) {
+            return List.of();
+        }
+
+        if (id == 0) {
+            return List.of();
+        }
+
+        return customerRepository.findById(id)
+                .filter(customer -> code.equalsIgnoreCase(customer.getCustomerCode()))
+                .map(this::mapToResponse)
+                .stream()
+                .toList();
+    }
+
     public CustomerResponse updateCustomer(
             Long id,
-            CustomerUpdateRequest request) {
+            CustomerUpdateRequest request,
+            AccountPrincipal actor) {
 
         if (request == null) {
             throw new ResponseStatusException(
@@ -158,7 +196,11 @@ public class CustomerService {
             );
         }
 
-        Customer customer = findCustomerById(id);
+        Customer customer = customerRepository.lockById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Customer not found"
+                ));
 
         if (request.getName() != null) {
 
@@ -193,7 +235,14 @@ public class CustomerService {
                 );
             }
 
-            customer.setMobile(request.getMobile().trim());
+            String newMobile = request.getMobile().trim();
+
+            if (!newMobile.equals(customer.getMobile())) {
+
+                customer.setMobile(newMobile);
+                customer.setMobileVerified(false);
+                customer.setSmsConsent(false);
+            }
         }
 
         if (request.getOfficeNumber() != null) {
@@ -203,21 +252,23 @@ public class CustomerService {
         }
 
         if (request.getEmail() != null) {
-            customer.setEmail(
-                    normalizeOptional(request.getEmail())
-            );
-        }
 
-        if (request.getCity() != null) {
+            String newEmail = normalizeOptional(request.getEmail());
 
-            if (request.getCity().isBlank()) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "City cannot be empty"
+            if (!Objects.equals(
+                    normalizeEmail(customer.getEmail()),
+                    normalizeEmail(newEmail))) {
+
+                customerContactSecurityService.invalidateBeforeEmailChange(
+                        customer,
+                        newEmail,
+                        actor
                 );
-            }
 
-            customer.setCity(request.getCity().trim());
+                customer.setEmail(newEmail);
+                customer.setEmailVerified(false);
+                customer.setEmailConsent(false);
+            }
         }
 
         if (request.getVatNumber() != null) {
@@ -276,20 +327,27 @@ public class CustomerService {
 
         return value.trim();
     }
+    private String normalizeEmail(String value) {
+
+        String normalized = normalizeOptional(value);
+
+        return normalized == null
+                ? null
+                : normalized.toLowerCase(Locale.ROOT);
+    }
 
     private CustomerResponse mapToResponse(Customer customer) {
 
         CustomerResponse response = new CustomerResponse();
 
         response.setId(customer.getId());
-        response.setCustomerType(customer.getCustomerType());
+        response.setCustomerCode(customer.getCustomerCode());
         response.setName(customer.getName());
         response.setNic(customer.getNic());
         response.setAddress(customer.getAddress());
         response.setMobile(customer.getMobile());
         response.setOfficeNumber(customer.getOfficeNumber());
         response.setEmail(customer.getEmail());
-        response.setCity(customer.getCity());
         response.setVatNumber(customer.getVatNumber());
         response.setCreditLimit(customer.getCreditLimit());
         response.setStatus(customer.getStatus());

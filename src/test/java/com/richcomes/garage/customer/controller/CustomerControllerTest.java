@@ -2,9 +2,10 @@ package com.richcomes.garage.customer.controller;
 
 import com.richcomes.garage.customer.dto.CustomerResponse;
 import com.richcomes.garage.customer.enums.CustomerStatus;
-import com.richcomes.garage.customer.enums.CustomerType;
 import com.richcomes.garage.customer.service.CustomerService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -43,7 +44,7 @@ class CustomerControllerTest {
     private CustomerService customerService;
 
     @Test
-    void createCustomerReturnsCreatedCustomer() throws Exception {
+    void createCustomerWithOnlyRequiredFieldsReturnsCreatedCustomer() throws Exception {
         when(customerService.createCustomer(org.mockito.ArgumentMatchers.any()))
                 .thenReturn(customer(1L, CustomerStatus.ACTIVE));
 
@@ -51,18 +52,17 @@ class CustomerControllerTest {
                         .contentType("application/json")
                         .content("""
                                 {
-                                  "customerType": "PERSONAL",
                                   "name": "Alex Customer",
-                                  "nic": "123456789V",
                                   "address": "10 Main Street",
-                                  "mobile": "0771234567",
-                                  "email": "alex@example.com",
-                                  "city": "Colombo"
+                                  "mobile": "0771234567"
                                 }
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(1))
+                .andExpect(jsonPath("$.customerCode").value("CUS-001"))
                 .andExpect(jsonPath("$.name").value("Alex Customer"))
+                .andExpect(jsonPath("$.customerType").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.city").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
     }
 
@@ -72,13 +72,11 @@ class CustomerControllerTest {
                         .contentType("application/json")
                         .content("""
                                 {
-                                  "customerType": "PERSONAL",
                                   "name": "",
                                   "nic": "invalid",
                                   "address": "",
                                   "mobile": "",
-                                  "email": "not-an-email",
-                                  "city": ""
+                                  "email": "not-an-email"
                                 }
                                 """))
                 .andExpect(status().isBadRequest());
@@ -109,8 +107,10 @@ class CustomerControllerTest {
 
     @Test
     void getCustomerByNicReturnsCustomer() throws Exception {
+        CustomerResponse response = customer(1L, CustomerStatus.ACTIVE);
+        response.setNic("123456789V");
         when(customerService.getCustomerByNic("123456789V"))
-                .thenReturn(customer(1L, CustomerStatus.ACTIVE));
+                .thenReturn(response);
 
         mockMvc.perform(get("/api/v1/customers/nic/123456789V"))
                 .andExpect(status().isOk())
@@ -127,10 +127,39 @@ class CustomerControllerTest {
                 .andExpect(jsonPath("$[0].name").value("Alex Customer"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"Alex", "0771234567", "CUS-001"})
+    void searchCustomersByQueryReturnsMatches(String query) throws Exception {
+        when(customerService.searchCustomers(query))
+                .thenReturn(List.of(customer(1L, CustomerStatus.ACTIVE)));
+
+        mockMvc.perform(get("/api/v1/customers/search").param("query", query))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].customerCode").value("CUS-001"));
+    }
+
+    @Test
+    void searchCustomersWithoutMatchesReturnsEmptyArray() throws Exception {
+        when(customerService.searchCustomers("CUS-999")).thenReturn(List.of());
+
+        mockMvc.perform(get("/api/v1/customers/search").param("query", "CUS-999"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
+    void searchCustomersWithoutParametersReturnsBadRequest() throws Exception {
+        mockMvc.perform(get("/api/v1/customers/search"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(customerService);
+    }
+
     @Test
     void updateCustomerReturnsUpdatedCustomer() throws Exception {
         when(customerService.updateCustomer(
                 org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any()))
                 .thenReturn(customer(1L, CustomerStatus.ACTIVE));
 
@@ -185,9 +214,8 @@ class CustomerControllerTest {
     private CustomerResponse customer(Long id, CustomerStatus status) {
         CustomerResponse response = new CustomerResponse();
         response.setId(id);
-        response.setCustomerType(CustomerType.PERSONAL);
+        response.setCustomerCode("CUS-001");
         response.setName("Alex Customer");
-        response.setNic("123456789V");
         response.setStatus(status);
         return response;
     }

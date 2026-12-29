@@ -4,7 +4,8 @@ import com.richcomes.garage.customer.dto.CustomerCreateRequest;
 import com.richcomes.garage.customer.dto.CustomerResponse;
 import com.richcomes.garage.customer.dto.CustomerUpdateRequest;
 import com.richcomes.garage.customer.service.CustomerService;
-
+import com.richcomes.garage.auth.security.AccountPrincipal;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
@@ -70,13 +71,21 @@ public class CustomerController {
         );
     }
 
+    @GetMapping(value = "/search", params = {"query", "!name"})
+    public ResponseEntity<List<CustomerResponse>> searchCustomers(
+            @RequestParam String query) {
+
+        return ResponseEntity.ok(customerService.searchCustomers(query));
+    }
+
     @PutMapping("/{id}")
     public ResponseEntity<CustomerResponse> updateCustomer(
             @PathVariable Long id,
-            @Valid @RequestBody CustomerUpdateRequest request) {
+            @Valid @RequestBody CustomerUpdateRequest request,
+            @AuthenticationPrincipal AccountPrincipal actor) {
 
         return ResponseEntity.ok(
-                customerService.updateCustomer(id, request)
+                customerService.updateCustomer(id, request, actor)
         );
     }
 

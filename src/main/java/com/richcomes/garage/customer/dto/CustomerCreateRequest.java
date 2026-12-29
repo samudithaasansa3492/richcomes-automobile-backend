@@ -1,12 +1,9 @@
 
 package com.richcomes.garage.customer.dto;
 
-import com.richcomes.garage.customer.enums.CustomerType;
-
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
@@ -14,9 +11,6 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 
 public class CustomerCreateRequest {
-
-    @NotNull(message = "Customer type is required")
-    private CustomerType customerType;
 
     @NotBlank(message = "Customer name is required")
     @Size(max = 150, message = "Name cannot exceed 150 characters")
@@ -61,10 +55,6 @@ public class CustomerCreateRequest {
     )
     private String email;
 
-    @NotBlank(message = "City is required")
-    @Size(max = 100, message = "City cannot exceed 100 characters")
-    private String city;
-
     @Size(
             max = 50,
             message = "VAT number cannot exceed 50 characters"
@@ -82,14 +72,6 @@ public class CustomerCreateRequest {
     public CustomerCreateRequest() {
     }
 
-    public CustomerType getCustomerType() {
-        return customerType;
-    }
-
-    public void setCustomerType(CustomerType customerType) {
-        this.customerType = customerType;
-    }
-
     public String getName() {
         return name;
     }
@@ -103,7 +85,9 @@ public class CustomerCreateRequest {
     }
 
     public void setNic(String nic) {
-        this.nic = nic;
+        this.nic = nic == null || nic.isBlank()
+                ? null
+                : nic.trim();
     }
 
     public String getAddress() {
@@ -119,7 +103,7 @@ public class CustomerCreateRequest {
     }
 
     public void setMobile(String mobile) {
-        this.mobile = mobile;
+        this.mobile = mobile == null ? null : mobile.trim();
     }
 
     public String getOfficeNumber() {
@@ -127,7 +111,9 @@ public class CustomerCreateRequest {
     }
 
     public void setOfficeNumber(String officeNumber) {
-        this.officeNumber = officeNumber;
+        this.officeNumber = officeNumber == null
+                ? null
+                : officeNumber.trim();
     }
 
     public String getEmail() {
@@ -135,15 +121,9 @@ public class CustomerCreateRequest {
     }
 
     public void setEmail(String email) {
-        this.email = email;
-    }
-
-    public String getCity() {
-        return city;
-    }
-
-    public void setCity(String city) {
-        this.city = city;
+        this.email = email == null
+                ? null
+                : email.trim();
     }
 
     public String getVatNumber() {
@@ -151,7 +131,9 @@ public class CustomerCreateRequest {
     }
 
     public void setVatNumber(String vatNumber) {
-        this.vatNumber = vatNumber;
+        this.vatNumber = vatNumber == null
+                ? null
+                : vatNumber.trim();
     }
 
     public BigDecimal getCreditLimit() {

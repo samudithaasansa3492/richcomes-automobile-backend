@@ -42,9 +42,6 @@ public class CustomerUpdateRequest {
     @Size(max = 120, message = "Email cannot exceed 120 characters")
     private String email;
 
-    @Size(max = 100, message = "City cannot exceed 100 characters")
-    private String city;
-
     @Size(max = 50, message = "VAT number cannot exceed 50 characters")
     private String vatNumber;
 
@@ -80,7 +77,7 @@ public class CustomerUpdateRequest {
     }
 
     public void setMobile(String mobile) {
-        this.mobile = mobile;
+        this.mobile = mobile == null ? null : mobile.trim();
     }
 
     public String getOfficeNumber() {
@@ -88,7 +85,9 @@ public class CustomerUpdateRequest {
     }
 
     public void setOfficeNumber(String officeNumber) {
-        this.officeNumber = officeNumber;
+        this.officeNumber = officeNumber == null
+                ? null
+                : officeNumber.trim();
     }
 
     public String getEmail() {
@@ -96,15 +95,9 @@ public class CustomerUpdateRequest {
     }
 
     public void setEmail(String email) {
-        this.email = email;
-    }
-
-    public String getCity() {
-        return city;
-    }
-
-    public void setCity(String city) {
-        this.city = city;
+        this.email = email == null
+                ? null
+                : email.trim();
     }
 
     public String getVatNumber() {
@@ -112,7 +105,9 @@ public class CustomerUpdateRequest {
     }
 
     public void setVatNumber(String vatNumber) {
-        this.vatNumber = vatNumber;
+        this.vatNumber = vatNumber == null
+                ? null
+                : vatNumber.trim();
     }
 
     public BigDecimal getCreditLimit() {

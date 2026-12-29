@@ -1,7 +1,6 @@
 package com.richcomes.garage.customer.dto;
 
 import com.richcomes.garage.customer.enums.CustomerStatus;
-import com.richcomes.garage.customer.enums.CustomerType;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -9,14 +8,13 @@ import java.time.LocalDateTime;
 public class CustomerResponse {
 
     private Long id;
-    private CustomerType customerType;
+    private String customerCode;
     private String name;
     private String nic;
     private String address;
     private String mobile;
     private String officeNumber;
     private String email;
-    private String city;
     private String vatNumber;
     private BigDecimal creditLimit;
     private CustomerStatus status;
@@ -34,12 +32,12 @@ public class CustomerResponse {
         this.id = id;
     }
 
-    public CustomerType getCustomerType() {
-        return customerType;
+    public String getCustomerCode() {
+        return customerCode;
     }
 
-    public void setCustomerType(CustomerType customerType) {
-        this.customerType = customerType;
+    public void setCustomerCode(String customerCode) {
+        this.customerCode = customerCode;
     }
 
     public String getName() {
@@ -88,14 +86,6 @@ public class CustomerResponse {
 
     public void setEmail(String email) {
         this.email = email;
-    }
-
-    public String getCity() {
-        return city;
-    }
-
-    public void setCity(String city) {
-        this.city = city;
     }
 
     public String getVatNumber() {

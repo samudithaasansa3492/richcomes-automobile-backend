@@ -5,9 +5,10 @@ import com.richcomes.garage.customer.dto.CustomerCreateRequest;
 import com.richcomes.garage.customer.dto.CustomerUpdateRequest;
 import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.customer.enums.CustomerStatus;
-import com.richcomes.garage.customer.enums.CustomerType;
 import com.richcomes.garage.customer.repository.CustomerRepository;
-
+import com.richcomes.garage.auth.security.AccountPrincipal;
+import com.richcomes.garage.auth.service.CustomerContactSecurityService;
+import java.util.Set;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
@@ -16,6 +17,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -24,6 +28,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -35,7 +40,8 @@ class CustomerValidationTest {
 
     private static ValidatorFactory validatorFactory;
     private static Validator validator;
-
+    @Mock
+    private CustomerContactSecurityService customerContactSecurityService;
     @Mock
     private CustomerRepository customerRepository;
 
@@ -54,9 +60,10 @@ class CustomerValidationTest {
     }
 
     @Test
-    void acceptsValidPersonalCustomerDetails() {
+    void acceptsValidCustomerDetails() {
 
-        CustomerCreateRequest request = validPersonalRequest();
+        CustomerCreateRequest request = validCreateRequest();
+        request.setNic("123456789V");
         request.setOfficeNumber("0112345678");
         request.setCreditLimit(new BigDecimal("10000.50"));
 
@@ -66,7 +73,7 @@ class CustomerValidationTest {
     @Test
     void rejectsInvalidMobileNumber() {
 
-        CustomerCreateRequest request = validPersonalRequest();
+        CustomerCreateRequest request = validCreateRequest();
         request.setMobile("0112345678");
 
         assertViolation(request, "mobile");
@@ -75,7 +82,7 @@ class CustomerValidationTest {
     @Test
     void rejectsInvalidNicFormat() {
 
-        CustomerCreateRequest request = validPersonalRequest();
+        CustomerCreateRequest request = validCreateRequest();
         request.setNic("12345");
 
         assertViolation(request, "nic");
@@ -84,7 +91,7 @@ class CustomerValidationTest {
     @Test
     void rejectsInvalidOfficeNumber() {
 
-        CustomerCreateRequest request = validPersonalRequest();
+        CustomerCreateRequest request = validCreateRequest();
         request.setOfficeNumber("1234567890");
 
         assertViolation(request, "officeNumber");
@@ -93,7 +100,7 @@ class CustomerValidationTest {
     @Test
     void acceptsMobileOrLandlineAsOfficeNumber() {
 
-        CustomerCreateRequest request = validPersonalRequest();
+        CustomerCreateRequest request = validCreateRequest();
 
         request.setOfficeNumber("0771234567");
         assertTrue(validator.validate(request).isEmpty());
@@ -105,7 +112,7 @@ class CustomerValidationTest {
     @Test
     void rejectsInvalidEmail() {
 
-        CustomerCreateRequest request = validPersonalRequest();
+        CustomerCreateRequest request = validCreateRequest();
         request.setEmail("not-an-email");
 
         assertViolation(request, "email");
@@ -114,7 +121,7 @@ class CustomerValidationTest {
     @Test
     void rejectsNegativeCreditLimit() {
 
-        CustomerCreateRequest request = validPersonalRequest();
+        CustomerCreateRequest request = validCreateRequest();
         request.setCreditLimit(new BigDecimal("-1.00"));
 
         assertViolation(request, "creditLimit");
@@ -123,7 +130,7 @@ class CustomerValidationTest {
     @Test
     void rejectsCreditLimitWithMoreThanTwoDecimalPlaces() {
 
-        CustomerCreateRequest request = validPersonalRequest();
+        CustomerCreateRequest request = validCreateRequest();
         request.setCreditLimit(new BigDecimal("100.123"));
 
         assertViolation(request, "creditLimit");
@@ -132,15 +139,15 @@ class CustomerValidationTest {
     @Test
     void rejectsMissingRequiredFields() {
 
-        CustomerCreateRequest request = validPersonalRequest();
+        CustomerCreateRequest request = validCreateRequest();
 
         request.setName(" ");
         request.setAddress(null);
-        request.setCity("");
+        request.setMobile(null);
 
         assertViolation(request, "name");
         assertViolation(request, "address");
-        assertViolation(request, "city");
+        assertViolation(request, "mobile");
     }
 
     @Test
@@ -160,7 +167,8 @@ class CustomerValidationTest {
     @Test
     void rejectsDuplicateNic() {
 
-        CustomerCreateRequest request = validPersonalRequest();
+        CustomerCreateRequest request = validCreateRequest();
+        request.setNic("123456789v");
 
         when(customerRepository.existsByNic("123456789V"))
                 .thenReturn(true);
@@ -177,26 +185,9 @@ class CustomerValidationTest {
     }
 
     @Test
-    void requiresNicForPersonalCustomer() {
-
-        CustomerCreateRequest request = validPersonalRequest();
-        request.setNic(null);
-
-        ResponseStatusException exception = assertThrows(
-                ResponseStatusException.class,
-                () -> customerService.createCustomer(request)
-        );
-
-        assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
-
-        verify(customerRepository, never())
-                .save(any(Customer.class));
-    }
-
-    @Test
     void normalizesNicAndOptionalFieldsWhenCreatingCustomer() {
 
-        CustomerCreateRequest request = validPersonalRequest();
+        CustomerCreateRequest request = validCreateRequest();
 
         request.setNic("123456789v");
         request.setName("  Nimal Perera  ");
@@ -218,26 +209,88 @@ class CustomerValidationTest {
                 .existsByNic("123456789V");
     }
 
-    @Test
-    void companyCustomerDoesNotStoreNic() {
+    @ParameterizedTest
+    @CsvSource({"1, CUS-001", "10, CUS-010", "100, CUS-100", "1000, CUS-1000"})
+    void createsCustomerWithOnlyRequiredFieldsAndDerivesCode(long id, String expectedCode) {
 
-        CustomerCreateRequest request = validPersonalRequest();
-        request.setCustomerType(CustomerType.COMPANY);
+        CustomerCreateRequest request = validCreateRequest();
 
         when(customerRepository.save(any(Customer.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
+                .thenAnswer(invocation -> {
+                    Customer customer = invocation.getArgument(0);
+                    assertTrue(validator.validate(customer).isEmpty());
+                    assertNull(customer.getCustomerCode());
+                    ReflectionTestUtils.setField(customer, "id", id);
+                    return customer;
+                });
 
         var response = customerService.createCustomer(request);
 
-        assertEquals(
-                CustomerType.COMPANY,
-                response.getCustomerType()
-        );
-
+        assertEquals(id, response.getId());
+        assertEquals(expectedCode, response.getCustomerCode());
+        assertEquals(CustomerStatus.ACTIVE, response.getStatus());
         assertNull(response.getNic());
 
         verify(customerRepository, never())
                 .existsByNic(any());
+    }
+
+    @Test
+    void searchesByNameIgnoringCaseThroughExistingSearch() {
+        when(customerRepository.findByNameContainingIgnoreCase("niMAL"))
+                .thenReturn(List.of(existingCustomer(CustomerStatus.ACTIVE)));
+
+        var matches = customerService.searchCustomers("  niMAL  ");
+
+        assertEquals(1, matches.size());
+        assertEquals("Nimal Perera", matches.getFirst().getName());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0771234567", "1234"})
+    void searchesByFullOrPartialMobile(String query) {
+        when(customerRepository.findByNameContainingIgnoreCaseOrMobileContaining(query, query))
+                .thenReturn(List.of(existingCustomer(CustomerStatus.ACTIVE)));
+
+        var matches = customerService.searchCustomers(query);
+
+        assertEquals(1, matches.size());
+        assertEquals("0771234567", matches.getFirst().getMobile());
+    }
+
+    @Test
+    void searchesByExactCustomerCodeIgnoringCase() {
+        when(customerRepository.findById(10L))
+                .thenReturn(Optional.of(existingCustomer(CustomerStatus.ACTIVE)));
+
+        var matches = customerService.searchCustomers(" cus-010 ");
+
+        assertEquals(1, matches.size());
+        assertEquals("CUS-010", matches.getFirst().getCustomerCode());
+    }
+
+    @Test
+    void rejectsCustomerCodeWithExtraLeadingZeroes() {
+        when(customerRepository.findById(10L))
+                .thenReturn(Optional.of(existingCustomer(CustomerStatus.ACTIVE)));
+
+        assertTrue(customerService.searchCustomers("CUS-0010").isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"CUS-", "CUS-01", "CUS-ABC", "CUS-000", "CUS-9223372036854775808"})
+    void invalidCustomerCodeReturnsEmptyWithoutQueryingRepository(String query) {
+        assertTrue(customerService.searchCustomers(query).isEmpty());
+
+        verifyNoInteractions(customerRepository);
+    }
+
+    @Test
+    void blankSearchQueryReturnsBadRequest() {
+        var error = assertThrows(ResponseStatusException.class, () -> customerService.searchCustomers("  "));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verifyNoInteractions(customerRepository);
     }
 
     @Test
@@ -291,13 +344,21 @@ class CustomerValidationTest {
         request.setName("  Updated Name  ");
         request.setOfficeNumber("");
 
-        when(customerRepository.findById(10L))
+        when(customerRepository.lockById(10L))
                 .thenReturn(Optional.of(customer));
 
         when(customerRepository.save(customer))
                 .thenReturn(customer);
 
-        var response = customerService.updateCustomer(10L, request);
+        AccountPrincipal actor = new AccountPrincipal(
+                1L,
+                null,
+                "test-owner",
+                Set.of("OWNER"),
+                Set.of("customer:manage")
+        );
+
+        var response = customerService.updateCustomer(10L, request, actor);
 
         assertEquals("Updated Name", response.getName());
         assertNull(response.getOfficeNumber());
@@ -321,17 +382,13 @@ class CustomerValidationTest {
         );
     }
 
-    private static CustomerCreateRequest validPersonalRequest() {
+    private static CustomerCreateRequest validCreateRequest() {
 
         CustomerCreateRequest request = new CustomerCreateRequest();
 
-        request.setCustomerType(CustomerType.PERSONAL);
         request.setName("Nimal Perera");
-        request.setNic("123456789V");
         request.setAddress("10 Main Street");
         request.setMobile("0771234567");
-        request.setCity("Colombo");
-        request.setEmail("nimal@example.com");
 
         return request;
     }
@@ -347,12 +404,10 @@ class CustomerValidationTest {
                 10L
         );
 
-        customer.setCustomerType(CustomerType.PERSONAL);
         customer.setName("Nimal Perera");
         customer.setNic("123456789V");
         customer.setAddress("10 Main Street");
         customer.setMobile("0771234567");
-        customer.setCity("Colombo");
         customer.setStatus(status);
 
         return customer;

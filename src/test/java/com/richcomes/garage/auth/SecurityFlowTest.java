@@ -598,7 +598,6 @@ class SecurityFlowTest {
         customer.setStatus(com.richcomes.garage.customer.enums.CustomerStatus.ACTIVE);
         customer.setName("Test Customer");
         customer.setMobile("0770000000");
-        customer.setCity("Test City");
         customer.setEmail("customer@example.invalid");
         var customerIdentity = UserAccount.customer(customer, "customer.one", passwords.encode(PASSWORD),
                 new Role("CUSTOMER", "Customer identity"));
@@ -626,6 +625,7 @@ class SecurityFlowTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.customerId").value(9))
                 .andExpect(jsonPath("$.name").value("Test Customer"))
+                .andExpect(jsonPath("$.city").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.nic").doesNotExist())
                 .andExpect(jsonPath("$.creditLimit").doesNotExist());
         for (var forbidden : java.util.List.of("/api/v1/customers/10", "/api/accounts", "/api/employees")) {

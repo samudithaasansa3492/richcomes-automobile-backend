@@ -19,4 +19,6 @@ public interface CustomerRepository
     boolean existsByNic(String nic);
 
     List<Customer> findByNameContainingIgnoreCase(String name);
+
+    List<Customer> findByNameContainingIgnoreCaseOrMobileContaining(String name, String mobile);
 }
