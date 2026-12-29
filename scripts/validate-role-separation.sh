@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from a reviewed checkout; never launches the app, Flyway, Docker or provisioning.
+# Run selected Java and in-memory database tests from a reviewed checkout.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -62,7 +62,7 @@ for report in sorted(reports):
 if seen != expected:
     raise SystemExit(f'Missing reports: {sorted(expected-seen)}')
 print(f'Total: tests={totals[0]}, failures={totals[1]}, errors={totals[2]}, skipped={totals[3]}')
-print('Selected Java/H2 scope only. PostgreSQL V14 and HTTP/concurrency validation remain separate.')
+print('Selected Java/H2 scope only. Run PostgreSQL and HTTP integration checks separately.')
 PY
 if [[ "$(git rev-parse HEAD)" != "$expected_commit" || -n "$(git status --porcelain)" ]]; then
   echo 'Repository changed during validation; inspect before accepting results.' >&2

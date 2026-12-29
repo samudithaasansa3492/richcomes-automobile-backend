@@ -1,94 +1,33 @@
-# Staff access model
+# Staff and customer access model
 
-Confirmed clarification, 2026-11-14: ADMIN means the development/support team;
-OWNER means the client. The proposal's combined Owner/Admin heading is superseded
-by this clarification. Technicians are employees assigned to jobs, not system users.
-
-| Identity | Intended access |
+| Identity | Access |
 | --- | --- |
-| OWNER | Business administration; approved business permissions |
-| CASHIER | Only operational permissions approved by the owner |
-| ADMIN | Technical support, recovery, maintenance and security, without business data |
-| TECHNICIAN | Employee record only; no role, account or login |
+| OWNER | Business administration through explicitly assigned business permissions |
+| CASHIER | Operational permissions approved by OWNER and explicitly delegated to the account |
+| ADMIN | Technical recovery through an independent technical account |
+| CUSTOMER | The customer's own profile and approved self-service operations |
+| TECHNICIAN | Employee position for job assignments. It grants no login or system role. |
 
-## Implemented boundary in this change
+## Account and role boundaries
 
-V19 preserves earlier migration checksums, renames OWNER_ADMIN to OWNER (including
-employee position), creates ADMIN with no grants, disables legacy technician
-accounts and removes the technician system role. It aborts for ambiguous existing
-OWNER/ADMIN roles or legacy owners linked to technician employees. Review such data
-explicitly; never repair Flyway history or delete client data to bypass the abort.
+The staff account API assigns only OWNER and CASHIER. It excludes independent technical ADMIN accounts. Account creation, enablement, role reassignment and login reject technicians. Account creation and employee position updates serialize on the OWNER role lock. A linked account prevents changing that employee to TECHNICIAN.
 
-The normal account API can assign only OWNER/CASHIER. It cannot mutate technical
-ADMIN accounts; employee mutation endpoints also reject linked technical identities.
-Technician account creation, enablement, role reassignment and
-login are rejected. Changing an employee with an account to TECHNICIAN is rejected;
-account creation and employee position updates serialize on the OWNER role lock.
-Existing technician bearer tokens are rejected on the next request.
+An ADMIN has no effective business permission, even with an accidental direct grant. Independent technical accounts must have only the ADMIN role to authenticate. The trusted operator provisions these through `DeveloperAdminCommand`. See [developer identity and recovery](developer-identity-recovery.md).
 
-ADMIN effective business permissions are empty, even when a business grant or an
-OWNER role is accidentally attached. There is no role-name superuser bypass.
-Last-owner protection and the explicit bootstrap command now refer to OWNER, not
-ADMIN. The legacy Java class names FirstAdminCommand/FirstAdminProvisioner remain
-for invocation compatibility; confirmation now requires CREATE FIRST OWNER.
+An OWNER has explicit business permissions and is subject to the last-active-owner safeguard. `FirstAdminCommand` is the existing entry point for the [first OWNER procedure](first-admin-provisioning.md). It requires the literal confirmation `CREATE FIRST OWNER`.
 
-## Developer identity and recovery follow-up (V20)
+A CASHIER has no blanket business grants. High-impact permissions and sensitive data stay outside its allowlist. See the [delegation policy](owner-cashier-module-permission-policy.md). CUSTOMER uses a separate [proofing and onboarding workflow](verified-customer-onboarding.md).
 
-See [developer identity and recovery](developer-identity-recovery.md). Technical
-identities have no Employee record, receive only the explicit technical recovery
-permission, and are excluded from business account pages. The operator-only
-DeveloperAdminCommand provisions them after V20. No automatic account is created.
-Verified-email recovery uses single-use hashed challenges and revokes old bearer
-tokens on password reset. Delivery is disabled until SMTP and the client recovery
-page are configured; this is not a claim of production delivery readiness.
+Deployment, database administration, and backup custody require separate operator access. Application ADMIN cannot impersonate an OWNER or gain access to shell, SQL, credentials or backups through the API.
 
-## Still outside this implementation
+## Verification
 
-- Separate technical account metadata, standalone session revocation and technical lock/unlock APIs.
-- Redacted health/security-log interfaces and other maintenance operations.
-- Recovery frontend, production SMTP/provider delivery, verified email enrollment for real users,
-  gateway abuse controls and operational rollout remain outstanding. Isolated PostgreSQL V15,
-  recovery HTTP and TLS transport checks passed; see [2026-11-15 validation evidence](validation-evidence-2026-11-15.md).
-- Owner-managed cashier permission configuration and other-module permission mapping.
-
-Technical support must not let an administrator impersonate the owner or grant
-itself business roles. Recovery design needs to preserve this boundary: an admin
-must not set a client password it can subsequently use to access business data.
-
-GitHub, deployment, database migrations and backup/restore are infrastructure
-permissions, not JWT application permissions. Do not expose arbitrary SQL, shell,
-logs, backups, environment variables or secrets in a technical admin API.
-
-## Rollout and verification
-
-This change does not apply migrations to shared Supabase. Test V1–V20 on disposable
-PostgreSQL, including upgrade from V13 with synthetic legacy role assignments,
-ambiguous mapping rollback and simultaneous owner-removal operations. Run the
-selected authentication/account/provisioning tests before rollout. Previous V13
-validation does not validate V14 or the new access model.
-
-## Reproducible selected validation
-
-On a clean checkout of the reviewed commit, select an existing Java 21 JDK in
-`JAVA_HOME`, then run:
+From a clean checkout of the reviewed commit with Java 21 configured in `JAVA_HOME`:
 
 ```sh
 bash scripts/validate-role-separation.sh <full-reviewed-commit-sha>
 ```
 
-The script checks the exact HEAD and clean tree, compiles first, and stops before
-tests on any compile/dependency failure. It runs exactly twelve named test classes,
-checks their Surefire XML counts, rejects missing/extra/failed/skipped reports, and
-checks that HEAD and the working tree remain unchanged. It does not launch Spring
-Boot, Flyway, provisioning or Docker. The selected tests use mock repositories or
-private H2 databases, not application.properties or a shared database.
+The script verifies the checkout, compiles, and checks the results of 12 named Java/H2 test classes. Validate PostgreSQL constraints and permissions, overlapping OWNER operations, and signed JWT access separately in the [isolated test environment](test-database-safety.md).
 
-Local preparation: `git diff --check` and shell syntax checks passed. Compilation
-could not start because Maven Central DNS resolution failed while resolving the
-Spring Boot parent POM. No Java test execution or PostgreSQL V14 validation is
-claimed for this change. Codespaces validation is required before integration.
-
-API compatibility changes: EmployeePosition OWNER_ADMIN becomes OWNER; account
-errors LAST_ACTIVE_ADMIN and ADMIN_ROLE_NOT_CONFIGURED become LAST_ACTIVE_OWNER
-and OWNER_ROLE_NOT_CONFIGURED. Provisioning refusal ADMIN_ALREADY_EXISTS becomes
-OWNER_ALREADY_EXISTS. Coordinate frontend inputs and error handling before rollout.
+Employee position `OWNER` and API codes `LAST_ACTIVE_OWNER`, `OWNER_ROLE_NOT_CONFIGURED`, and `OWNER_ALREADY_EXISTS` use the business role vocabulary.

@@ -1,12 +1,33 @@
-# Test database safety — P0 incident #75
+# Test database safety
 
-Shared database is quarantined pending recovery. Do not use old checkout test commands with shared credentials.
+Run default tests with the Maven Wrapper or the IDE test runner. Test startup selects the default `test` profile before configuration import. Tests use the fixed in-memory H2 database, explicit embedded H2 fixtures, or mocks. The `test` and `isolated-pg` profiles do not import `.env`. Keep shared database credentials out of test run configurations.
 
-- Default Maven/IDE unit and slice tests use a fixed H2 memory database or explicit embedded H2 fixtures; the test classpath selects the test default before configuration import. Generic DB_URL, DB_USERNAME, DB_PASSWORD, DB_DIALECT and FLYWAY_ENABLED cannot select a real DB in the H2 profile.
-- Full Spring application context tests are opt-in disposable PostgreSQL only. Run `bash scripts/validate-spring-context-isolated.sh` in a clean checkout without .env, with Java 21 and Docker. It provisions a random localhost-only port, synthetic credentials, test keys, migrations and cleanup. The ordinary Maven test suite intentionally skips these three opt-in classes; CI still explicitly runs them.
-- The isolated-pg profile requires runner opt-in, exact loopback JDBC shape and PostgreSQL dialect, with Hibernate DDL disabled. Do not use a port forwarding tunnel to a shared DB.
-- Startup safety guard runs before ordinary datasource/Hibernate/Flyway initialization. Direct external overrides, alternate targets and non-test Hibernate schema mutations fail closed; do not bypass it. Production Flyway remains disabled by default. Test profiles do not import .env.
-- Direct embedded auth fixtures use the garage default schema and halt on DDL errors; no shared database connections are used.
-- This is prevention, not data recovery. Preserve Flyway history and obtain a verified pre-incident backup; restore to a separate authorized target first. Do not run repair, clean, reapply migrations, reset, or restore in place until the owner approves a recovery plan.
+`DatabaseSafetyGuard` checks the profile, JDBC URL, driver, dialect, and schema generation mode before datasource initialization and again before ordinary Spring beans are created. It rejects alternate datasource targets and unsafe schema initialization overrides. Outside isolated H2, Hibernate schema changes are prohibited. Keep both safety checks enabled.
 
-The independent database-safety CI job uses only deliberately invalid loopback JDBC values and a synthetic `.env` to prove H2 isolation while the full migration job remains independently mandatory. It is not a substitute for full PostgreSQL or migration validation.
+## PostgreSQL integration tests
+
+Use Bash on Linux or WSL, a Java 21 JDK in `JAVA_HOME`, and native PostgreSQL 17 server and client tools on `PATH` (`initdb`, `pg_ctl`, `createdb`, `psql`, `pg_dump`, and `pg_restore`). Run as an ordinary user in a Git checkout without `.env` that includes the schema revision listed below. Windows developers can use a separate checkout and the Linux tools inside WSL.
+
+### Recreate the synthetic fixture
+
+Run the builder from the repository root with a new output path in an existing directory.
+
+```sh
+bash scripts/create-synthetic-garage-fixture.sh /tmp/richcomes-synthetic-garage.dump
+```
+
+The [fixture builder](../scripts/create-synthetic-garage-fixture.sh) initializes a private, socket-only cluster with a fresh database. It prepares the `garage` schema by applying the reviewed SQL from Git revision `e3aff35f810e0cb188d3e346fcff6336fd4b83cc` in numeric order with `psql`. This includes the startup guard's customer verification and recovery constraints, notification delivery columns, and UUID technician relationship. The builder reads those files directly from Git history.
+
+The same SQL seeds the `OWNER`, `CASHIER`, `ADMIN`, and `CUSTOMER` roles, permission definitions (including `vehicle:read` and `report:read`), and role-to-permission mappings. Keep the seed mappings intact so the tests can verify both default access and delegated grants. The archive starts without user accounts or customer records. The tests create their own synthetic employees, customers, accounts, and access grants. Keep production credentials, real customer records, and private database backups out of this workflow.
+
+The builder exports schema and data using `pg_dump --format=custom --schema=garage --no-owner --no-acl` and removes the temporary cluster. The resulting `.dump` is ignored by Git. To rebuild it, use a new filename or remove your previous synthetic export. Keep `pg_dump` and `pg_restore` on the same major version for the export and validation.
+
+### Run the checks
+
+```sh
+bash scripts/validate-spring-context-isolated.sh /path/to/synthetic-garage.dump
+```
+
+The optional second argument sets the local PostgreSQL port (default `15432`). The runner creates a fresh cluster and the `garage` schema before restoring objects into `richcomes_context`. It applies [restricted runtime grants](../scripts/setup-isolated-runtime-role.sql), verifies permitted and denied SQL operations in a rolled-back transaction, and runs all nine tests in `GarageApplicationTests`, `ServiceCategoryControllerTest`, and `CashierPermissionPostgresIT`. The tests use the `isolated-pg` profile, a `richcomes_runtime` login on `127.0.0.1`, generated credentials, and the repository's test JWT keys. Never forward the loopback port to a shared database.
+
+Use `./mvnw clean verify` (Windows `.\mvnw.cmd clean verify`) for manual Java 21 compilation, unit and H2 tests, and packaging. The standard Maven run skips the opt-in PostgreSQL tests. For backup and incident recovery, use the [database backup and restore guidance](database-backup-restore.md).

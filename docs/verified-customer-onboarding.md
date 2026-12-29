@@ -1,8 +1,8 @@
-# Verified CUSTOMER onboarding (V23)
+# Verified CUSTOMER onboarding
 
 ## Why this replaces the former enrollment flow
 
-The legacy account enrollment let staff supply a password and later enabled an account after an unrecorded identity check. Neither staff-supplied secrets nor an OWNER role by itself proves a garage customer's identity. V23 adds non-document identity-proof metadata to the account and a one-use customer-controlled initial-password challenge. The backend **rejects CUSTOMER authentication, including legacy mistakenly enabled accounts, unless both proof and customer-chosen initial password are recorded**.
+The legacy account enrollment let staff supply a password and later enabled an account after an unrecorded identity check. Neither staff-supplied secrets nor an OWNER role by itself proves a garage customer's identity. Enrollment records non-document identity-proof metadata and uses a one-use customer-controlled challenge to set the initial password. The backend **rejects CUSTOMER authentication, including legacy mistakenly enabled accounts, unless both proof and customer-chosen initial password are recorded**.
 
 ## Staff enrollment flow
 
@@ -15,10 +15,10 @@ The legacy account enrollment let staff supply a password and later enabled an a
 ## Policy and deployment safeguards
 
 - This implementation enforces an OWNER's auditable **attestation** and ownership of an email mailbox; **it cannot itself prove a person was physically identified**. A real garage-approved identity-proofing SOP, training, evidence custody, verification of business-customer email, privacy/retention rules and an authenticated client-facing HTTPS setup page are required before real customers are invited. A made-up case reference is not independent identity proof.
-- SMS/provider delivery is NOT implemented. The recovery/initial-password sender is **disabled by default** (`app.recovery.enabled=false`); it must be configured with a reviewed TLS SMTP sender, a legitimate from address and fixed client-owned `app.recovery.page` HTTPS URL. Without this, invitations fail closed.
+- Recovery and initial-password links use email. The recovery sender is **disabled by default** (`app.recovery.enabled=false`); it must be configured with a reviewed TLS SMTP sender, a legitimate from address and fixed client-owned `app.recovery.page` HTTPS URL. Without this, invitations fail closed.
 - Customer status SUSPENDED invalidates login, email changes invalidate the existing recorded proof, and password setup does not enable the account. All sensitive response paths use `Cache-Control: no-store`; token/setup failures return generic responses without disclosing the target account.
 - Password recovery for already enabled accounts continues via existing verified recovery-email routes; initial-password tokens are a separate purpose and cannot be redeemed for ordinary password recovery.
-- V23 adds CUSTOMER proof and initial credentials. **V23 has not been applied to shared Supabase.** CI verifies fresh V1–V23 and a synthetic V1–V14 upgrade to V23 on disposable PostgreSQL. Historical review found `public.flyway_schema_history` with RLS OFF and browser SELECT grants, but **the table was subsequently hardened on shared dev**: RLS ON, browser SELECT denied, 14 migration rows preserved. This was an independent, approved table-owner transaction and is not a V24 Flyway migration. The operator script remains at `ops/security/lock-down-public-flyway-history.sql`; do not repeat it during concurrent Flyway operations. No V15–V23 schema migration was executed against shared Supabase.
+- Startup checks for the required proofing columns and initial-password challenge constraint. Use an approved compatible schema and confirm backup and restore readiness before rollout.
 - OWNER can manually attest through the API, so operational signoff of the proof verification workflow remains a release gate. Never mark Issue #32 fully resolved until this SOP and actual customer-facing setup page are approved.
 
 
@@ -38,6 +38,4 @@ All three use the existing `#purpose=...&token=...` URL fragment. The page immed
 
 `CUSTOMER_ONBOARDING_ENABLED=false` (the default if unset) now blocks disabled-account enrollment, OWNER identity attestation/invitation, account activation, and customer initial-password setup. These fail before database changes or email delivery. Staff recovery email delivery can be configured independently; **`app.recovery.enabled=true` alone must not enable onboarding.**
 
-Before setting `CUSTOMER_ONBOARDING_ENABLED=true` in a controlled deployment, obtain the physical identity verification SOP and evidence custodian signoff (Issue #32), the reviewed customer-owned HTTPS password setup frontend and sender domain, audited private TLS SMTP delivery, approved migration V23 with valid backup/restore, and approved record retention and incident response. The feature flag never constitutes identity verification. Disable the flag immediately if the proofing process is suspended. The code still rejects all customer logins unless the individual account has recorded proof and a customer-chosen password.
-
-The underlying database at the last read-only verification was V14. On merged `main`, automatic Flyway migrations have been disabled by default through PR #36; a controlled database operator must execute an approved rollout separately. **Do not enable onboarding against a V14 schema.**
+Before setting `CUSTOMER_ONBOARDING_ENABLED=true` in a controlled deployment, obtain the physical identity verification SOP and evidence custodian signoff (Issue #32), the reviewed customer-owned HTTPS password setup frontend and sender domain, audited private TLS SMTP delivery, an approved compatible schema and verified backup and restore, and approved record retention and incident response. The feature flag never constitutes identity verification. Disable the flag immediately if the proofing process is suspended. The code still rejects all customer logins unless the individual account has recorded proof and a customer-chosen password.

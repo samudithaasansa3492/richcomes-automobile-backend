@@ -1,12 +1,7 @@
--- MANUAL OPERATOR SECURITY CHANGE — NOT A FLYWAY VERSIONED MIGRATION.
--- Run ONLY after DBA approval, current verified backup/restore capability,
--- planned maintenance window, and after all application Flyway migrations
--- finish. Running ALTER TABLE on Flyway's own history while Flyway itself
--- holds history locks can block. Never run this concurrently with Flyway.
---
--- Example after approval, using a database-owner/admin psql session:
---   psql -X -v ON_ERROR_STOP=1 <approved-connection> -f ops/security/lock-down-public-flyway-history.sql
--- Do not paste credentials into terminal/chat, source or shell history.
+-- Operator-only protection for the legacy migration-history table when present.
+-- Obtain DBA approval, verify recoverability and use a planned maintenance window.
+-- Coordinate exclusive access to the table before making this change.
+-- Keep credentials out of command arguments, terminal history, logs and source control.
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -43,6 +38,4 @@ END
 $verify$;
 COMMIT;
 
--- Table owner still bypasses non-FORCE RLS for Flyway's metadata operations.
--- Do not add browser SELECT policies. Confirm migration operator access
--- and use Supabase security advisors after this separate approved change.
+-- The owner retains access under non-FORCE RLS. Keep browser SELECT policies absent.
