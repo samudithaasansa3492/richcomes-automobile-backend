@@ -1,7 +1,6 @@
 -- Manual schema update for invoice-first Billing.
--- Review and apply through the approved Supabase SQL workflow.
--- This file is intentionally not run by Spring Boot.
--- Take and verify a database backup before applying it.
+-- Apply only after checking the base tables against the finalized local schema.
+-- This file is intentionally not run by Spring Boot or applied to shared databases.
 
 BEGIN;
 
@@ -27,6 +26,11 @@ ALTER TABLE garage.sales_invoice_items
     ADD COLUMN IF NOT EXISTS item_code varchar(60),
     ADD COLUMN IF NOT EXISTS discount_amount numeric(19,2) NOT NULL DEFAULT 0;
 
+-- The invoice-first model stores subtotal after discounts. The previous check
+-- assumed subtotal was the pre-discount gross and rejected valid invoices.
+ALTER TABLE garage.sales_invoices
+    DROP CONSTRAINT IF EXISTS chk_sales_invoice_discount;
+
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -46,6 +50,15 @@ BEGIN
         ALTER TABLE garage.sales_invoices
             ADD CONSTRAINT chk_sales_invoice_vat_rate
             CHECK (vat_rate >= 0 AND vat_rate <= 1);
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'garage.sales_invoices'::regclass
+          AND conname = 'chk_sales_invoice_discount'
+    ) THEN
+        ALTER TABLE garage.sales_invoices
+            ADD CONSTRAINT chk_sales_invoice_discount
+            CHECK (discount_amount >= 0);
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint

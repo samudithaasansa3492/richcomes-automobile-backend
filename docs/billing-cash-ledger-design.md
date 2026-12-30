@@ -2,8 +2,9 @@
 
 ## Scope
 
-This is design documentation only. It does not create or apply a Flyway
-migration and does not change the shared Supabase database.
+This documents the billing ledger behavior and required PostgreSQL schema. It
+does not change any shared database. The current SQL is applied only to the
+throwaway local database created by the isolated integration-test runner.
 
 ## Ledger rules
 
@@ -41,15 +42,18 @@ migration and does not change the shared Supabase database.
 Member 01 must review the final role mapping. Technical ADMIN must not receive
 financial permissions automatically.
 
-## Future migration requirements
+## Required database schema
 
-- `cash_ledger_entries` table
+- `cash_ledger_entries` table in the team's finalized PostgreSQL schema
 - Unique payment-to-ledger relationship
 - Payment retry/idempotency constraint
 - Reversal and audit fields
 - Invoice, payment, and timestamp indexes
 
-V1–V31 remain immutable. Do not create or apply V32/V33 until central review.
+Flyway has been removed from the backend workflow. Keep this list as the
+billing module's schema requirement and include the confirmed definitions in
+the consolidated SQL shared after module review. The current SQL file is used
+only by the isolated disposable PostgreSQL validation runner.
 
 ## Integration dependencies
 

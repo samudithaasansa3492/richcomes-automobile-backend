@@ -72,10 +72,12 @@ central cash-ledger design lists them as decisions awaiting review.
 
 ## Database and access notes
 
-- `ddl-auto` stays `none`; this change adds no Flyway files and applies no SQL.
-- Review `docs/sql/manual-billing-schema.sql`, back up Supabase, and have the
-  approved database operator apply it before using the new invoice or ledger
-  routes. It includes a safe one-time backfill for existing payment rows.
+- `ddl-auto` stays `none`; this change adds no Flyway files. The billing SQL is
+  applied only by the isolated PostgreSQL validation runner to its disposable
+  local database. The shared schema remains pending the team's finalized SQL.
+- The SQL includes a rerunnable backfill for existing payment rows. Before any
+  shared-database rollout, confirm the finalized base schema and review the
+  backfill against that database's existing payment data.
 - Security routes require the permissions shown above. The permission matrix
   says final OWNER/CASHIER role mapping must be reviewed by Member 01; this
   change does not grant any new permissions to roles.

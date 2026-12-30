@@ -38,6 +38,8 @@ local_pg createdb -w richcomes_context
 local_pg psql -X -q -v ON_ERROR_STOP=1 -d richcomes_context -c 'CREATE SCHEMA garage'
 local_pg pg_restore --format=custom --no-password --single-transaction --no-owner --no-acl \
   --schema=garage --dbname=richcomes_context -- "$fixture"
+local_pg psql -X -q -v ON_ERROR_STOP=1 -d richcomes_context \
+  -f docs/sql/manual-billing-schema.sql
 seeds="$(local_pg psql -X -qAt -v ON_ERROR_STOP=1 -d richcomes_context -c "
   SELECT (SELECT count(*) FROM garage.roles WHERE code IN ('OWNER','CASHIER','ADMIN','CUSTOMER')) = 4
          AND (SELECT count(*) FROM garage.permissions WHERE code IN ('report:read','vehicle:read')) = 2
@@ -60,5 +62,5 @@ env -i HOME="$HOME" PATH="$JAVA_HOME/bin:$PATH" JAVA_HOME="$JAVA_HOME" \
   JWT_PUBLIC_KEY_LOCATION=classpath:/test-keys/public_key.pem \
   JWT_PRIVATE_KEY_LOCATION=classpath:/test-keys/private_key.pem \
   RICHCOMES_LOCAL_PG_TESTS=YES \
-  ./mvnw -B -Dtest=GarageApplicationTests,ServiceCategoryControllerTest,CashierPermissionPostgresIT test
+  ./mvnw -B -Dtest=GarageApplicationTests,ServiceCategoryControllerTest,CashierPermissionPostgresIT,BillingConcurrencyPostgresIT test
 printf 'PASS: Spring integration tests on disposable localhost PostgreSQL.\n'
