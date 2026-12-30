@@ -196,11 +196,7 @@ public class CustomerService {
             );
         }
 
-        Customer customer = customerRepository.lockById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Customer not found"
-                ));
+        Customer customer = findCustomerForUpdate(id);
 
         if (request.getName() != null) {
 
@@ -226,28 +222,11 @@ public class CustomerService {
             customer.setAddress(request.getAddress().trim());
         }
 
-        if (request.getMobile() != null) {
-
-            if (request.getMobile().isBlank()) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "Mobile number cannot be empty"
-                );
-            }
-
-            String newMobile = request.getMobile().trim();
-
-            if (!newMobile.equals(customer.getMobile())) {
-
-                customer.setMobile(newMobile);
-                customer.setMobileVerified(false);
-                customer.setSmsConsent(false);
-            }
-        }
-
-        if (request.getOfficeNumber() != null) {
-            customer.setOfficeNumber(
-                    normalizeOptional(request.getOfficeNumber())
+        String newMobile = normalizeOptional(request.getMobile());
+        if (request.getMobile() != null && newMobile == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Mobile number cannot be empty"
             );
         }
 
@@ -271,6 +250,18 @@ public class CustomerService {
             }
         }
 
+        if (newMobile != null && !newMobile.equals(customer.getMobile())) {
+            customer.setMobile(newMobile);
+            customer.setMobileVerified(false);
+            customer.setSmsConsent(false);
+        }
+
+        if (request.getOfficeNumber() != null) {
+            customer.setOfficeNumber(
+                    normalizeOptional(request.getOfficeNumber())
+            );
+        }
+
         if (request.getVatNumber() != null) {
             customer.setVatNumber(
                     normalizeOptional(request.getVatNumber())
@@ -287,25 +278,25 @@ public class CustomerService {
     }
 
     public CustomerResponse suspendCustomer(Long id) {
-
-        Customer customer = findCustomerById(id);
-
-        customer.setStatus(CustomerStatus.SUSPENDED);
-
-        Customer updatedCustomer = customerRepository.save(customer);
-
-        return mapToResponse(updatedCustomer);
+        return updateStatus(id, CustomerStatus.SUSPENDED);
     }
 
     public CustomerResponse activateCustomer(Long id) {
+        return updateStatus(id, CustomerStatus.ACTIVE);
+    }
 
-        Customer customer = findCustomerById(id);
+    private CustomerResponse updateStatus(Long id, CustomerStatus status) {
+        Customer customer = findCustomerForUpdate(id);
+        customer.setStatus(status);
+        return mapToResponse(customerRepository.save(customer));
+    }
 
-        customer.setStatus(CustomerStatus.ACTIVE);
-
-        Customer updatedCustomer = customerRepository.save(customer);
-
-        return mapToResponse(updatedCustomer);
+    private Customer findCustomerForUpdate(Long id) {
+        return customerRepository.lockById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Customer not found"
+                ));
     }
 
     private Customer findCustomerById(Long id) {

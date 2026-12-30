@@ -9,7 +9,7 @@ import java.util.Optional;
 public interface CustomerRepository
         extends JpaRepository<Customer, Long> {
 
-    // Serialize contact updates with account registration even when no account exists yet.
+    // Serialize customer edits, status changes, and linked account registration.
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @org.springframework.data.jpa.repository.Query("select c from Customer c where c.id = :id")
     Optional<Customer> lockById(@org.springframework.data.repository.query.Param("id") Long id);

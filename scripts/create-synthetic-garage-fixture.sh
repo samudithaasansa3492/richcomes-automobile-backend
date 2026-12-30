@@ -36,6 +36,9 @@ while IFS= read -r sql_file; do
   local_pg psql -X -q -v ON_ERROR_STOP=1 --single-transaction -d richcomes_fixture -f "$pg_work/schema.sql"
 done < "$pg_work/schema-files"
 
+local_pg psql -X -q -v ON_ERROR_STOP=1 --single-transaction -d richcomes_fixture \
+  -c "SET garage.synthetic_fixture = 'on'" -f scripts/prepare-synthetic-customer-fixture.sql
+
 local_pg pg_dump --no-password --format=custom --schema=garage --no-owner --no-acl \
   --file="$pg_work/garage.dump" richcomes_fixture
 (set -o noclobber; cat "$pg_work/garage.dump" > "$fixture")

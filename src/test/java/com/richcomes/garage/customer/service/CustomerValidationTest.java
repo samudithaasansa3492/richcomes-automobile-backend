@@ -298,7 +298,7 @@ class CustomerValidationTest {
 
         Customer customer = existingCustomer(CustomerStatus.ACTIVE);
 
-        when(customerRepository.findById(10L))
+        when(customerRepository.lockById(10L))
                 .thenReturn(Optional.of(customer));
 
         when(customerRepository.save(customer))
@@ -319,7 +319,7 @@ class CustomerValidationTest {
 
         Customer customer = existingCustomer(CustomerStatus.SUSPENDED);
 
-        when(customerRepository.findById(10L))
+        when(customerRepository.lockById(10L))
                 .thenReturn(Optional.of(customer));
 
         when(customerRepository.save(customer))
