@@ -1,6 +1,7 @@
 package com.richcomes.garage.billing.controller;
 
 import com.richcomes.garage.billing.dto.CashLedgerEntryResponse;
+import com.richcomes.garage.billing.dto.CashLedgerSummaryResponse;
 import com.richcomes.garage.billing.service.CashLedgerService;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
@@ -17,6 +18,11 @@ public class CashLedgerController {
     private final CashLedgerService service;
 
     public CashLedgerController(CashLedgerService service) { this.service = service; }
+
+    @GetMapping("/summary")
+    public ResponseEntity<CashLedgerSummaryResponse> summary() {
+        return ResponseEntity.ok(service.summary());
+    }
 
     @GetMapping
     public ResponseEntity<Page<CashLedgerEntryResponse>> search(

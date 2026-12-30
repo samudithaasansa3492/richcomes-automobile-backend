@@ -21,6 +21,12 @@ public class InvoiceCreateRequest {
     private Long customerId;
     @Positive(message = "Vehicle ID must be positive")
     private Long vehicleId;
+    @Size(max = 80, message = "Vehicle model must not exceed 80 characters")
+    private String vehicleModel;
+    @Size(max = 80, message = "Engine number must not exceed 80 characters")
+    private String engineNumber;
+    @Size(max = 80, message = "Chassis number must not exceed 80 characters")
+    private String chassisNumber;
     private LocalDate invoiceDate;
     @PositiveOrZero(message = "Invoice discount cannot be negative")
     private BigDecimal discountAmount = BigDecimal.ZERO;
@@ -45,6 +51,12 @@ public class InvoiceCreateRequest {
     public void setCustomerId(Long customerId) { this.customerId = customerId; }
     public Long getVehicleId() { return vehicleId; }
     public void setVehicleId(Long vehicleId) { this.vehicleId = vehicleId; }
+    public String getVehicleModel() { return vehicleModel; }
+    public void setVehicleModel(String vehicleModel) { this.vehicleModel = vehicleModel; }
+    public String getEngineNumber() { return engineNumber; }
+    public void setEngineNumber(String engineNumber) { this.engineNumber = engineNumber; }
+    public String getChassisNumber() { return chassisNumber; }
+    public void setChassisNumber(String chassisNumber) { this.chassisNumber = chassisNumber; }
     public LocalDate getInvoiceDate() { return invoiceDate; }
     public void setInvoiceDate(LocalDate invoiceDate) { this.invoiceDate = invoiceDate; }
     public BigDecimal getDiscountAmount() { return discountAmount; }

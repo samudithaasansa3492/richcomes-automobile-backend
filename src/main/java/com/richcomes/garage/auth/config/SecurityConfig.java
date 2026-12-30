@@ -216,7 +216,8 @@ public class SecurityConfig {
                         .hasAuthority("payment:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/billing/invoices/{invoiceId}/payments")
                         .hasAuthority("payment:create")
-                        .requestMatchers(HttpMethod.GET, "/api/v1/billing/cash-ledger")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/billing/cash-ledger",
+                                "/api/v1/billing/cash-ledger/summary")
                         .hasAuthority("ledger:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/billing/calculate")
                         .hasAuthority("billing:calculate")

@@ -28,6 +28,9 @@ Draft request example:
   "invoiceType": "VAT",
   "customerId": 12,
   "vehicleId": 88,
+  "vehicleModel": "Toyota Corolla 1.6",
+  "engineNumber": "1ZR-6498271",
+  "chassisNumber": "NRE160-0043829",
   "invoiceDate": "2026-12-17",
   "discountAmount": 0,
   "items": [
@@ -38,9 +41,12 @@ Draft request example:
 ```
 
 Customer, vehicle, or items can be omitted while saving a draft. Issuance
-requires a customer, one or more items, and a positive total. The vehicle is
-optional and must belong to the selected customer. Item prices for PART and
-LABOUR are reloaded from the catalogue when the draft is saved.
+requires a customer, a vehicle, one or more items, and a positive total for an
+independent billing invoice. The vehicle must belong to the selected customer.
+Vehicle model, engine number, and chassis number are optional invoice snapshot
+overrides; omitted values use the selected vehicle's current details, while
+blank values are stored as absent. Item prices for PART and LABOUR are reloaded
+from the catalogue when the draft is saved.
 
 ## Settlement and payment
 
@@ -63,6 +69,7 @@ references for one invoice.
 | Method and route | Purpose | Permission |
 |---|---|---|
 | `GET /cash-ledger?from=2026-12-01&to=2026-12-31` | Read append-only receipt entries | `ledger:read` |
+| `GET /cash-ledger/summary` | Read today's and all-time received totals for the ledger cards | `ledger:read` |
 | `GET /dashboard/summary` | Draft count, outstanding balance, settled count, received today | `billing:read` |
 
 Successful payment persistence and receipt-ledger posting share one Spring

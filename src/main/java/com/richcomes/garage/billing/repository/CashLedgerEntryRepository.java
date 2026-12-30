@@ -19,4 +19,7 @@ public interface CashLedgerEntryRepository extends JpaRepository<CashLedgerEntry
             """)
     BigDecimal sumEntriesForPeriod(@Param("startInclusive") LocalDateTime startInclusive,
                                    @Param("endExclusive") LocalDateTime endExclusive);
+
+    @Query("SELECT COALESCE(SUM(entry.amount), 0) FROM CashLedgerEntry entry")
+    BigDecimal sumAllEntries();
 }

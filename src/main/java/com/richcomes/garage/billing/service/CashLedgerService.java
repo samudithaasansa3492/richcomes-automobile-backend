@@ -1,6 +1,7 @@
 package com.richcomes.garage.billing.service;
 
 import com.richcomes.garage.billing.dto.CashLedgerEntryResponse;
+import com.richcomes.garage.billing.dto.CashLedgerSummaryResponse;
 import com.richcomes.garage.billing.entity.CashLedgerEntry;
 import com.richcomes.garage.billing.repository.CashLedgerEntryRepository;
 import jakarta.persistence.criteria.Predicate;
@@ -14,14 +15,28 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Locale;
 
 @Service
 public class CashLedgerService {
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Colombo");
     private final CashLedgerEntryRepository repository;
 
     public CashLedgerService(CashLedgerEntryRepository repository) { this.repository = repository; }
+
+    @Transactional(readOnly = true)
+    public CashLedgerSummaryResponse summary() {
+        LocalDate today = LocalDate.now(BUSINESS_ZONE);
+        var start = today.atStartOfDay();
+        var end = today.plusDays(1).atStartOfDay();
+        var todayTotal = repository.sumEntriesForPeriod(start, end);
+        var total = repository.sumAllEntries();
+        return new CashLedgerSummaryResponse(
+                todayTotal == null ? java.math.BigDecimal.ZERO : todayTotal,
+                total == null ? java.math.BigDecimal.ZERO : total);
+    }
 
     @Transactional(readOnly = true)
     public Page<CashLedgerEntryResponse> search(String search, Long customerId,

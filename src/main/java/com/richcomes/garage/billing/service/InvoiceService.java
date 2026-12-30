@@ -95,9 +95,9 @@ public class InvoiceService {
                 customer == null ? null : customer.getAddress(),
                 customer == null ? null : customer.getMobile(), customer == null ? null : customer.getCity(),
                 vehicle == null ? null : vehicle.getVehicleNumber(),
-                vehicle == null ? null : vehicle.getModel(),
-                vehicle == null ? null : vehicle.getEngineNumber(),
-                vehicle == null ? null : vehicle.getChassisNumber());
+                optionalSnapshot(request.getVehicleModel(), vehicle == null ? null : vehicle.getModel()),
+                optionalSnapshot(request.getEngineNumber(), vehicle == null ? null : vehicle.getEngineNumber()),
+                optionalSnapshot(request.getChassisNumber(), vehicle == null ? null : vehicle.getChassisNumber()));
         invoice = invoiceRepository.save(invoice);
         return persistResolvedItems(invoice, resolved);
     }
@@ -138,12 +138,18 @@ public class InvoiceService {
                 customer == null ? null : customer.getAddress(),
                 customer == null ? null : customer.getMobile(), customer == null ? null : customer.getCity(),
                 vehicle == null ? null : vehicle.getVehicleNumber(),
-                vehicle == null ? null : vehicle.getModel(),
-                vehicle == null ? null : vehicle.getEngineNumber(),
-                vehicle == null ? null : vehicle.getChassisNumber());
+                optionalSnapshot(request.getVehicleModel(), vehicle == null ? null : vehicle.getModel()),
+                optionalSnapshot(request.getEngineNumber(), vehicle == null ? null : vehicle.getEngineNumber()),
+                optionalSnapshot(request.getChassisNumber(), vehicle == null ? null : vehicle.getChassisNumber()));
         invoiceRepository.save(invoice);
         invoiceItemRepository.deleteAll(invoiceItemRepository.findByInvoice_IdOrderByIdAsc(invoiceId));
         return persistResolvedItems(invoice, resolved);
+    }
+
+    private String optionalSnapshot(String submitted, String vehicleSnapshot) {
+        if (submitted == null) return vehicleSnapshot;
+        String trimmed = submitted.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private InvoiceCalculationService.Totals calculateDraftTotals(InvoiceType type,
@@ -445,10 +451,10 @@ public class InvoiceService {
             );
         }
         if (invoice.getServiceJobId() == null
-                && (invoice.getCustomerId() == null
+                && (invoice.getCustomerId() == null || invoice.getVehicleId() == null
                 || invoiceItemRepository.findByInvoice_IdOrderByIdAsc(invoiceId).isEmpty())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Select a customer and add at least one invoice item before issuing");
+                    "Select a customer and vehicle, and add at least one invoice item before issuing");
         }
 
         try {
