@@ -9,9 +9,11 @@ public class InvoiceItemResponse {
     private Long id;
     private InvoiceItemType itemType;
     private Long itemReferenceId;
+    private String itemCode;
     private String description;
     private BigDecimal quantity;
     private BigDecimal unitPrice;
+    private BigDecimal discountAmount;
     private BigDecimal totalAmount;
 
     public InvoiceItemResponse() {
@@ -41,6 +43,9 @@ public class InvoiceItemResponse {
         this.itemReferenceId = itemReferenceId;
     }
 
+    public String getItemCode() { return itemCode; }
+    public void setItemCode(String itemCode) { this.itemCode = itemCode; }
+
     public String getDescription() {
         return description;
     }
@@ -64,6 +69,9 @@ public class InvoiceItemResponse {
     public void setUnitPrice(BigDecimal unitPrice) {
         this.unitPrice = unitPrice;
     }
+
+    public BigDecimal getDiscountAmount() { return discountAmount; }
+    public void setDiscountAmount(BigDecimal discountAmount) { this.discountAmount = discountAmount; }
 
     public BigDecimal getTotalAmount() {
         return totalAmount;

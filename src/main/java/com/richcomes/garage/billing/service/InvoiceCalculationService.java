@@ -1,6 +1,7 @@
 package com.richcomes.garage.billing.service;
 
 import com.richcomes.garage.billing.dto.InvoiceItemRequest;
+import com.richcomes.garage.billing.enums.InvoiceType;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -10,12 +11,24 @@ import java.util.List;
 @Service
 public class InvoiceCalculationService {
 
+    public record Totals(BigDecimal grossTotal, BigDecimal discountAmount,
+                         BigDecimal subtotal, BigDecimal vatRate,
+                         BigDecimal vatAmount, BigDecimal totalAmount) {}
+
     private static final int MONEY_SCALE = 2;
     private static final int MAX_WHOLE_DIGITS = 17; // NUMERIC(19, 2)
 
     public BigDecimal calculateLineAmount(
             BigDecimal quantity,
             BigDecimal unitPrice
+    ) {
+        return calculateLineAmount(quantity, unitPrice, BigDecimal.ZERO);
+    }
+
+    public BigDecimal calculateLineAmount(
+            BigDecimal quantity,
+            BigDecimal unitPrice,
+            BigDecimal discountAmount
     ) {
         if (quantity == null || quantity.signum() <= 0) {
             throw new IllegalArgumentException(
@@ -29,9 +42,18 @@ public class InvoiceCalculationService {
         }
 
         requireMoneyRange(unitPrice);
+        if (discountAmount == null || discountAmount.signum() < 0) {
+            throw new IllegalArgumentException("Discount cannot be negative");
+        }
+        requireMoneyRange(discountAmount);
 
-        BigDecimal amount = quantity.multiply(unitPrice)
+        BigDecimal gross = quantity.multiply(unitPrice)
                 .setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+        requireMoneyRange(gross);
+        if (discountAmount.compareTo(gross) > 0) {
+            throw new IllegalArgumentException("Discount cannot exceed the line amount");
+        }
+        BigDecimal amount = gross.subtract(discountAmount).setScale(MONEY_SCALE, RoundingMode.HALF_UP);
         requireMoneyRange(amount);
         return amount;
     }
@@ -43,7 +65,26 @@ public class InvoiceCalculationService {
             );
         }
 
-        BigDecimal subtotal = BigDecimal.ZERO.setScale(MONEY_SCALE);
+        return calculateTotals(InvoiceType.NORMAL, items).subtotal();
+    }
+
+    public Totals calculateTotals(InvoiceType type, List<InvoiceItemRequest> items) {
+        return calculateTotals(type, items, BigDecimal.ZERO);
+    }
+
+    public Totals calculateTotals(InvoiceType type, List<InvoiceItemRequest> items,
+            BigDecimal invoiceDiscount) {
+        if (type == null) throw new IllegalArgumentException("Invoice type is required");
+        if (items == null || items.isEmpty()) {
+            throw new IllegalArgumentException("Invoice must contain at least one item");
+        }
+        if (invoiceDiscount == null || invoiceDiscount.signum() < 0) {
+            throw new IllegalArgumentException("Invoice discount cannot be negative");
+        }
+        requireMoneyRange(invoiceDiscount);
+
+        BigDecimal grossTotal = BigDecimal.ZERO.setScale(MONEY_SCALE);
+        BigDecimal lineDiscountTotal = BigDecimal.ZERO.setScale(MONEY_SCALE);
 
         for (InvoiceItemRequest item : items) {
             if (item == null) {
@@ -52,14 +93,32 @@ public class InvoiceCalculationService {
                 );
             }
 
-            subtotal = subtotal.add(calculateLineAmount(
-                    item.getQuantity(),
-                    item.getUnitPrice()
-            ));
-            requireMoneyRange(subtotal);
+            BigDecimal discount = item.getDiscountAmount() == null ? BigDecimal.ZERO : item.getDiscountAmount();
+            calculateLineAmount(item.getQuantity(), item.getUnitPrice(), discount);
+            BigDecimal gross = item.getQuantity().multiply(item.getUnitPrice())
+                    .setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+            grossTotal = grossTotal.add(gross).setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+            lineDiscountTotal = lineDiscountTotal.add(discount).setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+            requireMoneyRange(grossTotal);
+            requireMoneyRange(lineDiscountTotal);
         }
 
-        return subtotal;
+        BigDecimal discountTotal = lineDiscountTotal.add(invoiceDiscount)
+                .setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+        if (discountTotal.compareTo(grossTotal) > 0) {
+            throw new IllegalArgumentException("Total discount cannot exceed invoice gross total");
+        }
+        BigDecimal subtotal = grossTotal.subtract(discountTotal)
+                .setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+        requireMoneyRange(discountTotal);
+        requireMoneyRange(subtotal);
+
+        BigDecimal vatRate = type == InvoiceType.VAT ? new BigDecimal("0.18") : BigDecimal.ZERO;
+        BigDecimal vatAmount = subtotal.multiply(vatRate).setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+        BigDecimal totalAmount = subtotal.add(vatAmount).setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+        requireMoneyRange(vatAmount);
+        requireMoneyRange(totalAmount);
+        return new Totals(grossTotal, discountTotal, subtotal, vatRate, vatAmount, totalAmount);
     }
 
     private void requireMoneyRange(BigDecimal value) {
