@@ -29,6 +29,11 @@ import java.util.stream.Collectors;
 public class ServiceJobItemServiceImpl
         implements ServiceJobItemService {
 
+    private static final BigDecimal MAX_MONEY =
+            new BigDecimal("99999999999999999.99");
+
+    private static final int MAX_DESCRIPTION_LENGTH = 255;
+
     private final ServiceJobItemRepository repository;
     private final ServiceJobRepository jobRepository;
     private final ServiceItemRepository itemRepository;
@@ -75,6 +80,11 @@ public class ServiceJobItemServiceImpl
             );
         }
 
+        // Read persisted snapshots, not live catalogue values.
+        dto.setServiceDescriptionSnapshot(
+                entity.getServiceDescriptionSnapshot()
+        );
+
         dto.setLabourHours(entity.getLabourHours());
         dto.setLabourRate(entity.getLabourRate());
         dto.setTotalAmount(entity.getTotalAmount());
@@ -100,7 +110,113 @@ public class ServiceJobItemServiceImpl
     }
 
     // =====================================================
-    // VALIDATE PRICE
+    // VALIDATE CLIENT REQUEST
+    // =====================================================
+
+    private void validateCreateRequest(
+            ServiceJobItemDTO dto) {
+
+        if (dto == null ||
+                dto.getServiceJobId() == null ||
+                dto.getServiceItemId() == null ||
+                dto.getServiceJobId() <= 0 ||
+                dto.getServiceItemId() <= 0) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Valid job ID and service item ID are required"
+            );
+        }
+
+        if (dto.getId() != null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Client-controlled job item ID is not allowed"
+            );
+        }
+
+        if (dto.getServiceDescriptionSnapshot() != null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Service description snapshot is server controlled"
+            );
+        }
+
+        if (dto.getLabourRate() != null ||
+                dto.getTotalAmount() != null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Labour rate and total amount are server controlled"
+            );
+        }
+
+        if (dto.getLabourHours() != null) {
+
+            validateLabourHours(dto.getLabourHours());
+        }
+    }
+
+    // =====================================================
+    // RESOLVE AUTHORITATIVE DESCRIPTION
+    // =====================================================
+
+    private String resolveServiceDescription(
+            ServiceItem item) {
+
+        String description = item.getDescription();
+
+        if (description == null ||
+                description.isBlank()) {
+
+            description = item.getName();
+        }
+
+        if (description == null ||
+                description.isBlank()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Service catalogue description is missing"
+            );
+        }
+
+        description = description.trim();
+
+        if (description.codePointCount(
+                0, description.length()
+        ) > MAX_DESCRIPTION_LENGTH) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Service description exceeds 255 characters"
+            );
+        }
+
+        return description;
+    }
+
+    // =====================================================
+    // VALIDATE LABOUR HOURS
+    // =====================================================
+
+    private void validateLabourHours(Double hours) {
+
+        if (hours == null ||
+                !Double.isFinite(hours) ||
+                hours <= 0) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Labour hours must be finite and greater than zero"
+            );
+        }
+    }
+
+    // =====================================================
+    // VALIDATE AUTHORITATIVE PRICE
     // =====================================================
 
     private void validatePrice(BigDecimal price) {
@@ -108,13 +224,28 @@ public class ServiceJobItemServiceImpl
         if (price == null ||
                 price.signum() <= 0 ||
                 price.stripTrailingZeros().scale() > 2 ||
-                price.compareTo(
-                        new BigDecimal("99999999999999999.99")
-                ) > 0) {
+                price.compareTo(MAX_MONEY) > 0) {
 
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
-                    "Invalid service price"
+                    "Invalid authoritative service price"
+            );
+        }
+    }
+
+    // =====================================================
+    // VALIDATE CALCULATED LINE TOTAL
+    // =====================================================
+
+    private void validateLineTotal(BigDecimal total) {
+
+        if (total == null ||
+                total.signum() <= 0 ||
+                total.compareTo(MAX_MONEY) > 0) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Calculated charge must be positive and within supported range"
             );
         }
     }
@@ -182,19 +313,31 @@ public class ServiceJobItemServiceImpl
 
         switch (item.getPricingType()) {
 
+            // =============================================
             // FIXED PRICING
+            // =============================================
+
             case FIXED -> {
 
-                BigDecimal price = pricing.getFixedPrice();
+                BigDecimal price =
+                        pricing.getFixedPrice();
 
                 validatePrice(price);
+
+                price = price.setScale(
+                        2,
+                        RoundingMode.UNNECESSARY
+                );
 
                 entity.setLabourHours(1.0);
                 entity.setLabourRate(price);
                 entity.setTotalAmount(price);
             }
 
+            // =============================================
             // HOURLY PRICING
+            // =============================================
+
             case HOURLY -> {
 
                 Double hours = dto.getLabourHours();
@@ -205,58 +348,47 @@ public class ServiceJobItemServiceImpl
                             item.getStandardLabourHours();
                 }
 
-                if (hours == null ||
-                        !Double.isFinite(hours) ||
-                        hours <= 0) {
-
-                    throw new ResponseStatusException(
-                            HttpStatus.BAD_REQUEST,
-                            "Labour hours must be greater than zero"
-                    );
-                }
+                validateLabourHours(hours);
 
                 BigDecimal rate =
                         pricing.getLabourRate();
 
                 validatePrice(rate);
 
+                rate = rate.setScale(
+                        2,
+                        RoundingMode.UNNECESSARY
+                );
+
+                BigDecimal quantity =
+                        BigDecimal.valueOf(hours);
+
                 BigDecimal total =
-                        BigDecimal.valueOf(hours)
-                                .multiply(rate)
+                        quantity.multiply(rate)
                                 .setScale(
                                         2,
                                         RoundingMode.HALF_UP
                                 );
 
-                if (total.compareTo(
-                        new BigDecimal(
-                                "99999999999999999.99"
-                        )
-                ) > 0) {
-
-                    throw new ResponseStatusException(
-                            HttpStatus.BAD_REQUEST,
-                            "Calculated amount exceeds supported range"
-                    );
-                }
+                validateLineTotal(total);
 
                 entity.setLabourHours(hours);
                 entity.setLabourRate(rate);
                 entity.setTotalAmount(total);
             }
 
+            // =============================================
             // FREE PRICING
+            // =============================================
+
             case FREE -> {
 
+                BigDecimal zero =
+                        BigDecimal.ZERO.setScale(2);
+
                 entity.setLabourHours(1.0);
-
-                entity.setLabourRate(
-                        BigDecimal.ZERO
-                );
-
-                entity.setTotalAmount(
-                        BigDecimal.ZERO
-                );
+                entity.setLabourRate(zero);
+                entity.setTotalAmount(zero);
             }
         }
     }
@@ -269,20 +401,9 @@ public class ServiceJobItemServiceImpl
     public ServiceJobItemDTO addJobItem(
             ServiceJobItemDTO dto) {
 
-        if (dto == null ||
-                dto.getServiceJobId() == null ||
-                dto.getServiceItemId() == null ||
-                dto.getServiceJobId() <= 0 ||
-                dto.getServiceItemId() <= 0 ||
-                dto.getId() != null) {
+        validateCreateRequest(dto);
 
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Valid job ID and service item ID are required"
-            );
-        }
-
-        // Lock existing job
+        // Lock parent Job Card before any mutation.
         ServiceJob job = jobRepository
                 .findLockedById(dto.getServiceJobId())
                 .orElseThrow(() ->
@@ -294,7 +415,7 @@ public class ServiceJobItemServiceImpl
 
         validateJobStatus(job);
 
-        // Find catalogue service
+        // Resolve authoritative catalogue service.
         ServiceItem item = itemRepository
                 .findById(dto.getServiceItemId())
                 .orElseThrow(() ->
@@ -304,8 +425,7 @@ public class ServiceJobItemServiceImpl
                         )
                 );
 
-        if (!Boolean.TRUE.equals(
-                item.getIsActive())) {
+        if (!Boolean.TRUE.equals(item.getIsActive())) {
 
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
@@ -313,11 +433,12 @@ public class ServiceJobItemServiceImpl
             );
         }
 
-        // Get actual vehicle type
+        String descriptionSnapshot =
+                resolveServiceDescription(item);
+
         String vehicleType =
                 resolveVehicleType(job);
 
-        // Resolve vehicle-specific or default price
         ServiceVehiclePricingDTO pricing =
                 vehiclePricingService.resolvePricing(
                         item.getId(),
@@ -330,7 +451,12 @@ public class ServiceJobItemServiceImpl
         entity.setServiceJob(job);
         entity.setServiceItem(item);
 
-        // Calculate final service charge
+        // Capture description at line acceptance.
+        entity.setServiceDescriptionSnapshot(
+                descriptionSnapshot
+        );
+
+        // Capture accepted quantity, rate and line total.
         calculatePrice(
                 entity,
                 item,
@@ -353,6 +479,14 @@ public class ServiceJobItemServiceImpl
     public List<ServiceJobItemDTO> getItemsByJobId(
             Long jobId) {
 
+        if (jobId == null || jobId <= 0) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Valid Job Card ID is required"
+            );
+        }
+
         return repository
                 .findByServiceJobId(jobId)
                 .stream()
@@ -366,6 +500,14 @@ public class ServiceJobItemServiceImpl
 
     @Override
     public void removeJobItem(Long id) {
+
+        if (id == null || id <= 0) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Valid job item ID is required"
+            );
+        }
 
         ServiceJobItem item = repository.findById(id)
                 .orElseThrow(() ->

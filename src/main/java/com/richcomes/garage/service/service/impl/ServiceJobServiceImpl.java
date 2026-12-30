@@ -501,6 +501,37 @@ public class ServiceJobServiceImpl implements ServiceJobService {
     }
 
     // =====================================================
+    // LIFECYCLE TRANSITION VALIDATION
+    // =====================================================
+
+    private void validateStatusTransition(
+            ServiceJob.JobStatus currentStatus,
+            ServiceJob.JobStatus requestedStatus) {
+
+        if (currentStatus == null || requestedStatus == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Job Card status is required"
+            );
+        }
+
+        boolean allowed =
+                (currentStatus == ServiceJob.JobStatus.PENDING
+                        && requestedStatus == ServiceJob.JobStatus.IN_PROGRESS)
+                        ||
+                        (currentStatus == ServiceJob.JobStatus.IN_PROGRESS
+                                && requestedStatus == ServiceJob.JobStatus.COMPLETED);
+
+        if (!allowed) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Invalid Job Card status transition: "
+                            + currentStatus + " -> " + requestedStatus
+            );
+        }
+    }
+
+    // =====================================================
     // UPDATE JOB STATUS
     // =====================================================
 
@@ -518,6 +549,16 @@ public class ServiceJobServiceImpl implements ServiceJobService {
                         )
                 );
 
+        validateStatusTransition(existing.getStatus(), status);
+
+        // Completion integration is not approved for activation yet.
+        if (status == ServiceJob.JobStatus.COMPLETED) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Job Card completion is pending integration approval"
+            );
+        }
+
         Appointment appointment = null;
 
         if (status == ServiceJob.JobStatus.COMPLETED &&
@@ -526,14 +567,6 @@ public class ServiceJobServiceImpl implements ServiceJobService {
             appointment = lockAppointment(
                     existing.getAppointmentId()
             );
-
-            if (appointment.getStatus() ==
-                    AppointmentStatus.DONE &&
-                    existing.getStatus() ==
-                            ServiceJob.JobStatus.COMPLETED) {
-
-                return convertToDTO(existing);
-            }
         }
 
         // Validate mileage before completing job
@@ -657,6 +690,14 @@ public class ServiceJobServiceImpl implements ServiceJobService {
         repository.findByIdForUpdate(id)
                 .ifPresent(job -> {
 
+                    if (job.getStatus() != ServiceJob.JobStatus.PENDING) {
+
+                        throw new ResponseStatusException(
+                                HttpStatus.CONFLICT,
+                                "Only pending Job Cards can be deleted"
+                        );
+                    }
+
                     if (job.getAppointmentId() != null) {
 
                         throw new ResponseStatusException(
@@ -665,7 +706,12 @@ public class ServiceJobServiceImpl implements ServiceJobService {
                         );
                     }
 
-                    repository.delete(job);
+                    // Deletion remains disabled until Inventory confirms
+                    // safe handling of previously issued parts.
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "Job Card deletion is pending Inventory validation"
+                    );
                 });
     }
 
