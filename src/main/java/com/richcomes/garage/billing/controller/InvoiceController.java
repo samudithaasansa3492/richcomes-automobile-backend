@@ -13,6 +13,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 
 import com.richcomes.garage.billing.enums.InvoiceStatus;
+import com.richcomes.garage.billing.enums.InvoiceType;
+import java.time.LocalDate;
 import org.springframework.data.domain.Page;
 import org.springframework.web.bind.annotation.RequestParam;
 
@@ -42,8 +44,26 @@ public class InvoiceController {
         );
     }
 
+    /** Creates a billing-first draft without requiring a service job. */
+    @PostMapping
+    public ResponseEntity<InvoiceResponse> createBillingDraft(
+            @Valid @RequestBody InvoiceCreateRequest request
+    ) {
+        return ResponseEntity.status(201).body(invoiceService.createBillingDraft(request));
+    }
+
+    @org.springframework.web.bind.annotation.PutMapping("/{id}")
+    public ResponseEntity<InvoiceResponse> updateBillingDraft(
+            @PathVariable("id") Long id,
+            @Valid @RequestBody InvoiceCreateRequest request
+    ) {
+        return ResponseEntity.ok(invoiceService.updateBillingDraft(id, request));
+    }
+
     @GetMapping
     public ResponseEntity<Page<InvoiceResponse>> searchInvoices(
+            @RequestParam(name = "search", required = false) String search,
+            @RequestParam(name = "invoiceType", required = false) InvoiceType invoiceType,
             @RequestParam(name = "customerId", required = false)
             Long customerId,
 
@@ -56,6 +76,9 @@ public class InvoiceController {
             @RequestParam(name = "status", required = false)
             InvoiceStatus status,
 
+            @RequestParam(name = "from", required = false) LocalDate from,
+            @RequestParam(name = "to", required = false) LocalDate to,
+
             @RequestParam(name = "page", defaultValue = "0")
             int page,
 
@@ -64,13 +87,35 @@ public class InvoiceController {
     ) {
         return ResponseEntity.ok(
                 invoiceService.searchInvoices(
+                        search,
+                        invoiceType,
                         customerId,
                         vehicleId,
                         serviceJobId,
                         status,
+                        from,
+                        to,
                         page,
                         size
                 )
+        );
+    }
+
+    @PostMapping("/{id}/issue")
+    public ResponseEntity<InvoiceResponse> issueInvoice(
+            @PathVariable("id") Long id
+    ) {
+        return ResponseEntity.ok(
+                invoiceService.issueInvoice(id)
+        );
+    }
+
+    @PostMapping("/{id}/cancel")
+    public ResponseEntity<InvoiceResponse> cancelInvoice(
+            @PathVariable("id") Long id
+    ) {
+        return ResponseEntity.ok(
+                invoiceService.cancelInvoice(id)
         );
     }
 }

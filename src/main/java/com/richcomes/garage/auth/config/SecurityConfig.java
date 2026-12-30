@@ -196,8 +196,29 @@ public class SecurityConfig {
                                 "/api/service-job-items/{id}", "/api/service-job-parts/{id}")
                         .hasAuthority("service:delete")
 
-                        .requestMatchers(HttpMethod.GET, "/api/v1/billing/invoices/{id}")
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/billing/invoices", "/api/v1/billing/invoices/{id}",
+                                "/api/v1/billing/catalogue/**", "/api/v1/billing/dashboard/summary")
                         .hasAuthority("billing:read")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/billing/invoices",
+                                "/api/v1/billing/invoices/drafts")
+                        .hasAuthority("billing:create")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/billing/invoices/{id}")
+                        .hasAuthority("billing:create")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/billing/invoices/{id}/issue")
+                        .hasAuthority("billing:issue")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/billing/invoices/{id}/cancel")
+                        .hasAuthority("billing:cancel")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/billing/invoices/{invoiceId}/payments",
+                                "/api/v1/billing/invoices/{invoiceId}/payments/summary",
+                                "/api/v1/billing/payments", "/api/v1/billing/settlements",
+                                "/api/v1/billing/settlements/records")
+                        .hasAuthority("payment:read")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/billing/invoices/{invoiceId}/payments")
+                        .hasAuthority("payment:create")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/billing/cash-ledger",
+                                "/api/v1/billing/cash-ledger/summary")
+                        .hasAuthority("ledger:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/billing/calculate")
                         .hasAuthority("billing:calculate")
 

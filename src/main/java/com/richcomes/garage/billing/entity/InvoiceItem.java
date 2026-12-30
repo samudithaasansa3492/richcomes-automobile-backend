@@ -34,6 +34,9 @@ public class InvoiceItem {
     @Column(name = "item_reference_id")
     private Long itemReferenceId;
 
+    @Column(name = "item_code", length = 60)
+    private String itemCode;
+
     @Column(nullable = false, length = 255)
     private String description;
 
@@ -42,6 +45,9 @@ public class InvoiceItem {
 
     @Column(name = "unit_price", nullable = false, precision = 19, scale = 2)
     private BigDecimal unitPrice;
+
+    @Column(name = "discount_amount", nullable = false, precision = 19, scale = 2)
+    private BigDecimal discountAmount = BigDecimal.ZERO;
 
     @Column(name = "total_amount", nullable = false)
     private BigDecimal totalAmount;
@@ -59,12 +65,43 @@ public class InvoiceItem {
             BigDecimal unitPrice,
             BigDecimal totalAmount
     ) {
+        this(invoice, itemType, itemReferenceId, description, quantity, unitPrice,
+                BigDecimal.ZERO, totalAmount);
+    }
+
+    public InvoiceItem(
+            Invoice invoice,
+            InvoiceItemType itemType,
+            Long itemReferenceId,
+            String description,
+            BigDecimal quantity,
+            BigDecimal unitPrice,
+            BigDecimal discountAmount,
+            BigDecimal totalAmount
+    ) {
+        this(invoice, itemType, itemReferenceId, null, description, quantity, unitPrice,
+                discountAmount, totalAmount);
+    }
+
+    public InvoiceItem(
+            Invoice invoice,
+            InvoiceItemType itemType,
+            Long itemReferenceId,
+            String itemCode,
+            String description,
+            BigDecimal quantity,
+            BigDecimal unitPrice,
+            BigDecimal discountAmount,
+            BigDecimal totalAmount
+    ) {
         this.invoice = invoice;
         this.itemType = itemType;
         this.itemReferenceId = itemReferenceId;
+        this.itemCode = itemCode;
         this.description = description;
         this.quantity = quantity;
         this.unitPrice = unitPrice;
+        this.discountAmount = discountAmount == null ? BigDecimal.ZERO : discountAmount;
         this.totalAmount = totalAmount;
     }
 
@@ -84,6 +121,8 @@ public class InvoiceItem {
         return itemReferenceId;
     }
 
+    public String getItemCode() { return itemCode; }
+
     public String getDescription() {
         return description;
     }
@@ -95,6 +134,8 @@ public class InvoiceItem {
     public BigDecimal getUnitPrice() {
         return unitPrice;
     }
+
+    public BigDecimal getDiscountAmount() { return discountAmount; }
 
     public BigDecimal getTotalAmount() {
         return totalAmount;

@@ -10,7 +10,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.math.BigDecimal;
 
 @RestController
 @RequestMapping("/api/v1/billing")
@@ -28,11 +27,12 @@ public class InvoiceCalculationController {
     public ResponseEntity<InvoiceCalculationResponse> calculate(
             @Valid @RequestBody InvoiceCalculationRequest request
     ) {
-        BigDecimal subtotal =
-                calculationService.calculateSubtotal(request.getItems());
+        InvoiceCalculationService.Totals totals = calculationService.calculateTotals(
+                request.getInvoiceType(), request.getItems(), request.getDiscountAmount());
 
         return ResponseEntity.ok(
-                new InvoiceCalculationResponse(subtotal)
+                new InvoiceCalculationResponse(totals.grossTotal(), totals.discountAmount(),
+                        totals.subtotal(), totals.vatRate(), totals.vatAmount(), totals.totalAmount())
         );
     }
 }

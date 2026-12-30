@@ -410,14 +410,9 @@ class SecurityFlowTest {
         // Exercise real signed-JWT conversion and the actual security filter chain.
         mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
+        // Billing routes are now explicitly mapped and covered by their own
+        // permission checks. Keep unrelated pending integration routes denied.
         for (var request : java.util.List.of(
-                get("/api/v1/billing/invoices"),
-                post("/api/v1/billing/invoices/drafts"),
-                post("/api/v1/billing/invoices/7/issue"),
-                post("/api/v1/billing/invoices/7/cancel"),
-                post("/api/v1/billing/invoices/7/payments"),
-                get("/api/v1/billing/invoices/7/payments"),
-                get("/api/v1/billing/invoices/7/payments/summary"),
                 get("/api/customer/vehicles/7/history"),
                 post("/api/v1/notifications/callback/7"))) {
             mvc.perform(request.header("Authorization", "Bearer " + token))

@@ -55,14 +55,14 @@ class JobBillingAdapterTest {
         stubJob();
 
         ServiceJobItemDTO labour = labourLine(1L, 1.5);
-        labour.setTotalAmount(new BigDecimal("99999"));
+        labour.setTotalAmount(new BigDecimal("1500.00"));
 
         ServiceJobPartDTO part = new ServiceJobPartDTO();
         part.setServiceJobId(1L);
         part.setPartId(20L);
         part.setQuantity(2.0);
         part.setUnitPrice(new BigDecimal("500.00"));
-        part.setTotalAmount(new BigDecimal("99999"));
+        part.setTotalAmount(new BigDecimal("1000.00"));
 
         ServiceItemDTO service = new ServiceItemDTO();
         service.setName("Oil-change labour");
@@ -219,5 +219,54 @@ class JobBillingAdapterTest {
                 0,
                 new BigDecimal(expected).compareTo(actual)
         );
+    }
+
+    @Test
+    void rejectsMismatchedPersistedLabourTotal() {
+        stubJob();
+
+        ServiceJobItemDTO labour = labourLine(1L, 1.0);
+        labour.setTotalAmount(new BigDecimal("999.99"));
+
+        ServiceItemDTO service = new ServiceItemDTO();
+        service.setName("Labour");
+
+        when(jobItemService.getItemsByJobId(1L))
+                .thenReturn(List.of(labour));
+        when(serviceItemService.getServiceItemById(10L))
+                .thenReturn(service);
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> adapter.getBillingDetails(1L)
+        );
+        assertTrue(exception.getMessage().contains("Persisted job line total"));
+    }
+
+    @Test
+    void rejectsMissingPersistedPartTotal() {
+        stubJob();
+        when(jobItemService.getItemsByJobId(1L))
+                .thenReturn(List.of());
+
+        ServiceJobPartDTO part = new ServiceJobPartDTO();
+        part.setServiceJobId(1L);
+        part.setPartId(20L);
+        part.setQuantity(1.0);
+        part.setUnitPrice(new BigDecimal("10.00"));
+
+        StockItemResponse stock = new StockItemResponse();
+        stock.setItemName("Part");
+
+        when(jobPartService.getPartsByJobId(1L))
+                .thenReturn(List.of(part));
+        when(stockItemService.getItemById(20L))
+                .thenReturn(stock);
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> adapter.getBillingDetails(1L)
+        );
+        assertTrue(exception.getMessage().contains("Persisted job line total"));
     }
 }

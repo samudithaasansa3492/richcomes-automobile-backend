@@ -26,6 +26,7 @@ BEGIN
   FOR t, access_mode IN SELECT * FROM (VALUES
     ('account_permission_audit','audit'), ('account_permissions','mutable'),
     ('appointments','mutable'), ('audit_logs','audit'), ('customers','mutable'),
+    ('cash_ledger_entries','append_only'),
     ('employees','mutable'), ('grn_item_allocations','mutable'), ('grn_items','mutable'),
     ('grns','mutable'), ('notifications','mutable'), ('payments','mutable'),
     ('permissions','read'), ('recovery_challenges','mutable'), ('role_permissions','read'),
@@ -41,7 +42,7 @@ BEGIN
     EXECUTE format('ALTER TABLE garage.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('GRANT SELECT ON garage.%I TO richcomes_runtime', t);
     EXECUTE format('CREATE POLICY runtime_read ON garage.%I FOR SELECT TO richcomes_runtime USING (true)', t);
-    IF access_mode IN ('mutable', 'audit') THEN
+    IF access_mode IN ('mutable', 'audit', 'append_only') THEN
       EXECUTE format('GRANT INSERT ON garage.%I TO richcomes_runtime', t);
       EXECUTE format('CREATE POLICY runtime_insert ON garage.%I FOR INSERT TO richcomes_runtime WITH CHECK (true)', t);
     END IF;

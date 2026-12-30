@@ -1,7 +1,6 @@
 package com.richcomes.garage.billing.dto;
 
 import com.richcomes.garage.billing.enums.InvoiceItemType;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -17,7 +16,9 @@ public class InvoiceItemRequest {
     @Positive(message = "Item reference ID must be positive")
     private Long itemReferenceId;
 
-    @NotBlank(message = "Description is required")
+    @Size(max = 60, message = "Item code cannot exceed 60 characters")
+    private String itemCode;
+
     @Size(max = 255, message = "Description cannot exceed 255 characters")
     private String description;
 
@@ -25,9 +26,12 @@ public class InvoiceItemRequest {
     @Positive(message = "Quantity must be greater than zero")
     private BigDecimal quantity;
 
-    @NotNull(message = "Unit price is required")
     @PositiveOrZero(message = "Unit price cannot be negative")
     private BigDecimal unitPrice;
+
+    @jakarta.validation.constraints.NotNull(message = "Discount amount is required")
+    @PositiveOrZero(message = "Discount amount cannot be negative")
+    private BigDecimal discountAmount = BigDecimal.ZERO;
 
     public InvoiceItemRequest() {
     }
@@ -47,6 +51,9 @@ public class InvoiceItemRequest {
     public void setItemReferenceId(Long itemReferenceId) {
         this.itemReferenceId = itemReferenceId;
     }
+
+    public String getItemCode() { return itemCode; }
+    public void setItemCode(String itemCode) { this.itemCode = itemCode; }
 
     public String getDescription() {
         return description;
@@ -71,4 +78,7 @@ public class InvoiceItemRequest {
     public void setUnitPrice(BigDecimal unitPrice) {
         this.unitPrice = unitPrice;
     }
+
+    public BigDecimal getDiscountAmount() { return discountAmount; }
+    public void setDiscountAmount(BigDecimal discountAmount) { this.discountAmount = discountAmount; }
 }
