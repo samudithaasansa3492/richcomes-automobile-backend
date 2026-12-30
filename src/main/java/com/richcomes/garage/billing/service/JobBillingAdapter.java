@@ -91,7 +91,8 @@ public class JobBillingAdapter {
                     labour.getServiceItemId(),
                     description,
                     labour.getLabourHours(),
-                    labour.getLabourRate()
+                    labour.getLabourRate(),
+                    labour.getTotalAmount()
             ));
         }
 
@@ -123,7 +124,8 @@ public class JobBillingAdapter {
                     part.getPartId(),
                     description,
                     part.getQuantity(),
-                    part.getUnitPrice()
+                    part.getUnitPrice(),
+                    part.getTotalAmount()
             ));
         }
 
@@ -149,7 +151,8 @@ public class JobBillingAdapter {
             Long referenceId,
             String description,
             Double quantity,
-            BigDecimal unitPrice
+            BigDecimal unitPrice,
+            BigDecimal persistedTotal
     ) {
         if (description == null || description.isBlank()) {
             throw new IllegalStateException(
@@ -182,9 +185,31 @@ public class JobBillingAdapter {
         BigDecimal decimalQuantity = BigDecimal.valueOf(quantity);
 
         // Validate using the existing calculation rules.
-        calculationService.calculateLineAmount(
-                decimalQuantity, unitPrice
-        );
+        if (type == InvoiceItemType.PART && unitPrice.signum() == 0) {
+            throw new IllegalStateException(
+                    "Chargeable part price must be positive"
+            );
+        }
+
+        BigDecimal expectedTotal;
+        try {
+            expectedTotal = calculationService.calculateLineAmount(
+                    decimalQuantity, unitPrice
+            );
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalStateException(
+                    "Invalid persisted job billing amount", exception
+            );
+        }
+
+        if (persistedTotal == null
+                || persistedTotal.signum() < 0
+                || persistedTotal.scale() > 2
+                || persistedTotal.compareTo(expectedTotal) != 0) {
+            throw new IllegalStateException(
+                    "Persisted job line total does not match quantity and price"
+            );
+        }
 
         InvoiceItemRequest item = new InvoiceItemRequest();
         item.setItemType(type);
