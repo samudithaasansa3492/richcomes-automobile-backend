@@ -1,6 +1,6 @@
-# Member 01 cross-module integration contract (V31 baseline)
+# Member 01 cross-module integration contract
 
-Status: proposed integration policy and auth-side implementation; not a production approval. Baseline main 79c2a70a80066d8d00d9a46420a386eb02d16f19. No migration or hosted data change is authorized by this document.
+Proposed cross-module integration policy. Check current endpoint behavior against the implementation and the current acceptance tests.
 
 ## 02 + 01: customer contact changes and customer portal
 
@@ -23,14 +23,14 @@ Customer self-service: exact GET routes only after ownership implementation/test
 
 - `garage.employees.id` and `AccountPrincipal.employeeId()` are UUID. `UserAccount.id` is a separate Long. A numeric account ID is NOT an employee ID.
 - Proposed `assignedEmployeeId` and `technicianId` Java/JSON/DB types: java.util.UUID / UUID string / PostgreSQL UUID. No cast, hashing, truncation or invented mapping from existing BIGINT technician IDs.
-- Member 03 owns Job Card entity, DTO, repository and schema alignment; Member 06 owns history DTO/entity/repository/report filter alignment. Both coordinate one additive migration plan, including foreign keys, legacy data inventory and explicit unmappable-row disposition. Do not edit V1–V31; do not assume every non-null numeric legacy value maps to an employee.
+- Member 03 owns Job Card entity, DTO, repository and schema alignment; Member 06 owns history DTO/entity/repository/report filter alignment. Both coordinate schema alignment, foreign keys, legacy data inventory and explicit handling of unmappable rows. An existing numeric value does not establish a valid employee reference.
 - Validate active employee and permitted technician assignment, enforce relevant FK, preserve historical references after deactivation, and test invalid/unknown UUID, inactive employee, repeated completion and authorization. No automatic technician login access.
-- No version allocation here. Reserve only after team review. Application schema and runtime RLS/privilege/backup validation must be updated for any approved next version.
+- Review runtime grants, RLS and backup verification for any approved schema change.
 
 ## 05 + 01: proposed billing authorization review
 
-Current `billing:read` is OWNER-only, `billing:calculate` is individually CASHIER-delegatable. GET invoice collection and POST draft, issuance/cancellation, payment and ledger mutations stay default denied until exact endpoints, permission seeds, business eligibility, transaction/idempotency and acceptance tests are approved. Do not widen existing read to write, or grant CASHIER financial/bulk data by role. Member 05 provides exact proposed API/action matrix including read/create/issue/cancel/pay/ledger/export, allowed actors, object-level rules, audit fields, financial invariants and migration plan. Member 01 reviews and implements exact route matching and grant policy only after agreement. CUSTOMER and technical ADMIN cannot access staff billing routes.
+Current `billing:read` is OWNER-only, `billing:calculate` is individually CASHIER-delegatable. GET invoice collection and POST draft, issuance/cancellation, payment and ledger mutations stay default denied until exact endpoints, permission seeds, business eligibility, transaction/idempotency and acceptance tests are approved. Do not widen existing read to write, or grant CASHIER financial/bulk data by role. Member 05 provides exact proposed API/action matrix including read/create/issue/cancel/pay/ledger/export, allowed actors, object-level rules, audit fields, financial invariants and schema requirements. Member 01 reviews and implements exact route matching and grant policy only after agreement. CUSTOMER and technical ADMIN cannot access staff billing routes.
 
 ## Release gates
 
-Keep shared write freeze. No old migration edits, shared test connections, paid services, real owner credential changes or deployment. Member 02 hook wiring, actual PostgreSQL contact/recovery race and HTTP tests, Member 03/06 UUID mapping and schema migrations, Member 05 permission approval and all module acceptance are pending. Re-run the isolated CI pipeline after each merge. Durable encrypted archive/key custody and real OWNER handover still require operator sign-off.
+Use synthetic data and the [isolated test environments](test-database-safety.md). Verify customer contact and recovery races, UUID mapping, and approved billing permissions before release. Shared schema changes, backups and OWNER handover require separate operator approval.

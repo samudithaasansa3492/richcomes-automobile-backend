@@ -31,7 +31,6 @@ build/
 
 ### VS Code ###
 .vscode/
-.env.idea/
 
 http-client.private.env.json
 

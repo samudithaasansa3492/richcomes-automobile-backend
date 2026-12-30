@@ -8,31 +8,40 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class SchemaCompatibilityStartupGuardTest {
+
     @Test
-    void allowsV33SchemaWithRequiredCustomerProofAndChallenge() {
+    void allowsCompatibleSchemaWithRequiredCustomerProofAndChallenge() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
+
         when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(5);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class))).thenReturn(true);
+
         assertDoesNotThrow(() -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
+
         verify(jdbc).queryForObject(anyString(), eq(Integer.class));
         verify(jdbc, times(3)).queryForObject(anyString(), eq(Boolean.class));
     }
 
     @Test
-    void refusesOldV14SchemaWithNoCustomerProofColumns() {
+    void refusesSchemaWithNoCustomerProofColumns() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
+
         when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(0);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class))).thenReturn(false);
+
         var error = assertThrows(IllegalStateException.class,
                 () -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
+
         assertTrue(error.getMessage().contains("schema is not compatible"));
     }
 
     @Test
-    void refusesPartiallyAppliedOrModifiedV23Schema() {
+    void refusesSchemaWithMissingRecoveryChallengeConstraint() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
+
         when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(5);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class))).thenReturn(false);
+
         assertThrows(IllegalStateException.class,
                 () -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
     }
@@ -40,29 +49,37 @@ class SchemaCompatibilityStartupGuardTest {
     @Test
     void refusesUnavailableSchemaMetadata() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
+
         when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(null);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class))).thenReturn(null);
+
         assertThrows(IllegalStateException.class,
                 () -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
     }
 
     @Test
-    void rejectsV31SchemaEvenWhenExistingCustomerProofGuardPasses() {
+    void rejectsIncompleteSchemaEvenWhenCustomerProofGuardPasses() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
+
         when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(5);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class)))
                 .thenReturn(true, false, false);
+
         var error = assertThrows(IllegalStateException.class,
                 () -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
-        assertTrue(error.getMessage().contains("V32 notification columns or V33 technician UUID"));
+
+        assertTrue(error.getMessage().contains(
+                "notification columns or technician UUID"));
     }
 
     @Test
-    void rejectsV32SchemaWithMissingHistoryUuidRelationship() {
+    void rejectsSchemaWithMissingHistoryUuidRelationship() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
+
         when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(5);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class)))
                 .thenReturn(true, true, false);
+
         assertThrows(IllegalStateException.class,
                 () -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
     }
@@ -70,9 +87,11 @@ class SchemaCompatibilityStartupGuardTest {
     @Test
     void rejectsMissingNotificationColumnsEvenWithHistoryUuidRelationship() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
+
         when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(5);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class)))
                 .thenReturn(true, false, true);
+
         assertThrows(IllegalStateException.class,
                 () -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
     }
@@ -80,9 +99,11 @@ class SchemaCompatibilityStartupGuardTest {
     @Test
     void rejectsUnavailableNewSchemaMetadata() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
+
         when(jdbc.queryForObject(anyString(), eq(Integer.class))).thenReturn(5);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class)))
                 .thenReturn(true, null, null);
+
         assertThrows(IllegalStateException.class,
                 () -> new SchemaCompatibilityStartupGuard(jdbc).run(null));
     }

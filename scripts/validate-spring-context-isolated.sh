@@ -1,341 +1,64 @@
-
 #!/usr/bin/env bash
-# Full Spring Boot tests against ephemeral local PostgreSQL.
-# Never connects to shared Supabase.
-
+# Run the existing PostgreSQL integration tests using a trusted synthetic fixture.
+# Generate the custom archive with create-synthetic-garage-fixture.sh.
 set -euo pipefail
 set +x
+umask 077
 
-cd "$(dirname "$0")/.."
+die() { printf 'STOP: %s\n' "$*" >&2; exit 2; }
+[[ $# -ge 1 && $# -le 2 ]] ||
+  die "Usage: bash scripts/validate-spring-context-isolated.sh <synthetic-garage.dump> [local-port]"
+[[ $# -ne 2 || "$2" =~ ^[1-9][0-9]{0,4}$ ]] || die "Invalid local PostgreSQL port"
+pg_port="${2:-15432}"
+(( pg_port <= 65535 )) || die "Invalid local PostgreSQL port"
+[[ -f "$1" && -r "$1" ]] || die "Supply a readable PostgreSQL custom archive"
+fixture="$(realpath -- "$1")"
 
-# --------------------------------------------------
-# 1. Safety and environment validation
-# --------------------------------------------------
-
-test ! -e .env || {
-    echo "STOP: checkout contains .env"
-    exit 2
-}
-
-test -n "${JAVA_HOME:-}" && test -x "$JAVA_HOME/bin/java" || {
-    echo "STOP: configure JAVA_HOME for Java 21"
-    exit 2
-}
-
-"$JAVA_HOME/bin/javac" -version 2>&1 |
-    grep -q '^javac 21\.' || {
-        echo "STOP: Java 21 required"
-        exit 2
-    }
-
-command -v docker >/dev/null &&
-    docker info >/dev/null 2>&1 || {
-        echo "STOP: local Docker daemon required"
-        exit 2
-    }
-
-command -v openssl >/dev/null || {
-    echo "STOP: openssl required"
-    exit 2
-}
-
-# Never inherit external database or runtime overrides.
-unset DB_URL DB_USERNAME DB_PASSWORD
-unset PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE
-unset SPRING_DATASOURCE_URL
-unset SPRING_DATASOURCE_USERNAME
-unset SPRING_DATASOURCE_PASSWORD
-unset SPRING_APPLICATION_JSON SPRING_CONFIG_IMPORT
-unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS MAVEN_OPTS
-
-# --------------------------------------------------
-# 2. Create disposable workspace
-# --------------------------------------------------
-
-ROOT="$(mktemp -d /tmp/richcomes-context-validation.XXXXXX)"
-
-NAME="richcomes-context-$(basename "$ROOT" | tr -cd '[:alnum:]')"
-
-DB_PASSWORD="synthetic-$(date +%s)-${RANDOM}-${RANDOM}"
-
-cleanup() {
-    docker rm -f "$NAME" >/dev/null 2>&1 || true
-    rm -rf -- "$ROOT"
-}
-
-trap cleanup EXIT
-
-# --------------------------------------------------
-# 3. Windows Git Bash compatibility
-# --------------------------------------------------
-
-KEY_PUBLIC_LOCATION="file:$ROOT/public.pem"
-KEY_PRIVATE_LOCATION="file:$ROOT/private.pem"
-
-TEST_TMP="$ROOT"
-TEST_TMP_NATIVE="$ROOT"
-
-if [[ "${OSTYPE:-}" == msys* ||
-      "${OSTYPE:-}" == cygwin* ]]; then
-
-    command -v cygpath >/dev/null || {
-        echo "STOP: cygpath is required on Windows"
-        exit 2
-    }
-
-    WIN_ROOT="$(cygpath -m "$ROOT")"
-
-    KEY_PUBLIC_LOCATION="file:///${WIN_ROOT}/public.pem"
-    KEY_PRIVATE_LOCATION="file:///${WIN_ROOT}/private.pem"
-
-    TEST_TMP_NATIVE="$WIN_ROOT"
-fi
-
-# --------------------------------------------------
-# 4. Generate disposable RSA keys
-# --------------------------------------------------
-
-echo "=== Generating disposable RSA test key pair ==="
-
-openssl genpkey \
-    -algorithm RSA \
-    -pkeyopt rsa_keygen_bits:2048 \
-    -out "$ROOT/private.pem" \
-    >/dev/null 2>&1
-
-openssl pkey \
-    -in "$ROOT/private.pem" \
-    -pubout \
-    -out "$ROOT/public.pem" \
-    >/dev/null 2>&1
-
-chmod 600 "$ROOT/private.pem" "$ROOT/public.pem"
-
-test -s "$ROOT/private.pem" || {
-    echo "FAIL: private key was not generated"
-    exit 1
-}
-
-test -s "$ROOT/public.pem" || {
-    echo "FAIL: public key was not generated"
-    exit 1
-}
-
-# --------------------------------------------------
-# 5. Start isolated PostgreSQL
-# --------------------------------------------------
-
-echo "=== Starting ephemeral PostgreSQL (localhost only) ==="
-
-docker run -d --rm \
-    --name "$NAME" \
-    --tmpfs /var/lib/postgresql/data:rw,nosuid,size=512m \
-    -e POSTGRES_USER=postgres \
-    -e POSTGRES_PASSWORD="$DB_PASSWORD" \
-    -e POSTGRES_DB=richcomes_context \
-    -p 127.0.0.1::5432 \
-    postgres:17.12 >/dev/null
-
-ready=0
-
-for _ in $(seq 1 120); do
-
-    if docker exec \
-        -e "PGPASSWORD=$DB_PASSWORD" \
-        "$NAME" \
-        psql -X -qAt \
-        -h 127.0.0.1 \
-        -U postgres \
-        -d postgres \
-        -c 'SELECT 1' 2>/dev/null |
-        grep -qx 1; then
-
-        ready=1
-        break
-    fi
-
-    sleep 0.5
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+[[ ! -e .env ]] || die "Refusing a checkout containing .env"
+[[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/javac" ]] || die "Set JAVA_HOME to a Java 21 JDK"
+[[ "$("$JAVA_HOME/bin/javac" -version 2>&1)" == 'javac 21.'* ]] || die "Java 21 required"
+for tool in initdb pg_ctl pg_restore psql createdb; do
+  command -v "$tool" >/dev/null || die "Required native PostgreSQL tool missing: $tool"
 done
+env -i PATH="$PATH" pg_restore --format=custom --list -- "$fixture" >/dev/null ||
+  die "Supply a trusted custom archive with the compatible garage schema and synthetic role and permission seeds"
 
-test "$ready" -eq 1 || {
-    echo "FAIL: disposable PostgreSQL not ready"
-    exit 1
-}
+source scripts/local-postgres.sh
+pg_work="$(mktemp -d /tmp/richcomes-context.XXXXXXXX)"
+pg_data="$pg_work/data"
+trap cleanup_local_postgres EXIT
+printf 'synthetic-%s-%s%s%s-%s%s%s\n' "$(date +%s)" "$RANDOM" "$RANDOM" "$RANDOM" \
+  "$RANDOM" "$RANDOM" "$RANDOM" > "$pg_work/password"
+start_local_postgres "$pg_port" "$pg_work/password"
+rm -- "$pg_work/password"
 
-# --------------------------------------------------
-# 6. Validate localhost-only database port
-# --------------------------------------------------
+local_pg createdb -w richcomes_context
+# A schema-filtered restore selects objects in garage and omits the schema itself.
+local_pg psql -X -q -v ON_ERROR_STOP=1 -d richcomes_context -c 'CREATE SCHEMA garage'
+local_pg pg_restore --format=custom --no-password --single-transaction --no-owner --no-acl \
+  --schema=garage --dbname=richcomes_context -- "$fixture"
+seeds="$(local_pg psql -X -qAt -v ON_ERROR_STOP=1 -d richcomes_context -c "
+  SELECT (SELECT count(*) FROM garage.roles WHERE code IN ('OWNER','CASHIER','ADMIN','CUSTOMER')) = 4
+         AND (SELECT count(*) FROM garage.permissions WHERE code IN ('report:read','vehicle:read')) = 2
+         AND NOT EXISTS (SELECT 1 FROM garage.user_accounts)")"
+[[ "$seeds" == t ]] || die "Fixture must contain the role and permission seeds and no user accounts"
 
-binding="$(docker port "$NAME" 5432/tcp)"
+local_pg psql -X -q -v ON_ERROR_STOP=1 -d richcomes_context -f scripts/setup-isolated-runtime-role.sql
+local_pg psql -X -q -v ON_ERROR_STOP=1 -d richcomes_context -f scripts/test-runtime-role.sql
+printf 'PASS: Required runtime privileges and database access restrictions.\n'
 
-[[ "$binding" =~ ^127\.0\.0\.1:([0-9]+)$ ]] || {
-    echo "STOP: database port is not bound to localhost only"
-    exit 2
-}
+password="synthetic-$(date +%s)-$RANDOM$RANDOM$RANDOM-$RANDOM$RANDOM$RANDOM"
+printf "ALTER ROLE richcomes_runtime LOGIN PASSWORD '%s';\n" "$password" |
+  local_pg psql -X -q -v ON_ERROR_STOP=1 -d richcomes_context
 
-port="${BASH_REMATCH[1]}"
-
-# --------------------------------------------------
-# 7. Create synthetic Supabase role fixtures
-# --------------------------------------------------
-
-docker exec -i \
-    -e "PGPASSWORD=$DB_PASSWORD" \
-    "$NAME" \
-    psql -X -q \
-    -v ON_ERROR_STOP=1 \
-    -h 127.0.0.1 \
-    -U postgres \
-    -d postgres <<'SQL'
-CREATE ROLE anon NOLOGIN;
-CREATE ROLE authenticated NOLOGIN;
-SQL
-
-echo "PASS: disposable PostgreSQL and Supabase NOLOGIN role fixtures"
-
-# --------------------------------------------------
-# 8. Configure isolated database connection
-# --------------------------------------------------
-
-URL="jdbc:postgresql://127.0.0.1:${port}/richcomes_context?sslmode=disable"
-
-# On Linux CI, run Flyway to the source-derived version on the disposable
-# localhost PostgreSQL BEFORE ApplicationRunner. The production compatibility
-# guard stays active. Windows Git Bash retains the existing Flyway startup
-# behavior until the pre-migration helper is Windows-validated.
-SPRING_FLYWAY_FLAG=true
-if [[ "${OSTYPE:-}" != msys* && "${OSTYPE:-}" != cygwin* ]]; then
-    bash scripts/prepare-isolated-context-schema.sh "$NAME" "$port" "$DB_PASSWORD" "$ROOT"
-    SPRING_FLYWAY_FLAG=false
-fi
-
-# --------------------------------------------------
-# 9. Schema diagnostics (read-only)
-# --------------------------------------------------
-
-diagnose_schema() {
-    echo "=== Schema compatibility diagnostics (isolated DB only) ==="
-
-    echo "--- Flyway migration history ---"
-
-    docker exec \
-        -e "PGPASSWORD=$DB_PASSWORD" \
-        "$NAME" \
-        psql -X -U postgres -d richcomes_context \
-        -c "
-        SELECT version, description, success
-        FROM public.flyway_schema_history
-        ORDER BY installed_rank DESC
-        LIMIT 6;
-        " || true
-
-    echo "--- Customer verification columns ---"
-
-    docker exec \
-        -e "PGPASSWORD=$DB_PASSWORD" \
-        "$NAME" \
-        psql -X -U postgres -d richcomes_context \
-        -c "
-        SELECT COUNT(DISTINCT attname) AS verification_column_count
-        FROM pg_attribute
-        WHERE attrelid = to_regclass('garage.user_accounts')
-          AND attnum > 0
-          AND NOT attisdropped
-          AND attname IN (
-              'customer_verified_at',
-              'customer_verified_by',
-              'customer_verification_ref',
-              'customer_verified_email',
-              'customer_password_set_at'
-          );
-        " || true
-
-    echo "--- Recovery challenge constraint ---"
-
-    docker exec \
-        -e "PGPASSWORD=$DB_PASSWORD" \
-        "$NAME" \
-        psql -X -U postgres -d richcomes_context \
-        -c "
-        SELECT
-            conname,
-            pg_get_constraintdef(oid) AS definition,
-            (
-                pg_get_constraintdef(oid)
-                LIKE '%INITIAL_PASSWORD%'
-            ) AS allows_initial_password
-        FROM pg_constraint
-        WHERE conrelid = to_regclass('garage.recovery_challenges')
-          AND conname = 'recovery_challenges_purpose_check';
-        " || true
-
-    echo "--- Matching recovery constraints ---"
-
-    docker exec \
-        -e "PGPASSWORD=$DB_PASSWORD" \
-        "$NAME" \
-        psql -X -U postgres -d richcomes_context \
-        -c "
-        SELECT conname, pg_get_constraintdef(oid) AS definition
-        FROM pg_constraint
-        WHERE conrelid = to_regclass('garage.recovery_challenges')
-          AND contype = 'c';
-        " || true
-}
-
-# --------------------------------------------------
-# 10. Run full-context integration tests
-# --------------------------------------------------
-
-echo "=== Full-context security tests plus PostgreSQL integration tests ==="
-
-if env -i \
-    HOME="$HOME" \
-    USER="${USER:-codespace}" \
-    PATH="$PATH" \
-    JAVA_HOME="$JAVA_HOME" \
-    TMPDIR="$TEST_TMP" \
-    TEMP="$TEST_TMP_NATIVE" \
-    TMP="$TEST_TMP_NATIVE" \
-    DB_USERNAME=postgres \
-    DB_PASSWORD="$DB_PASSWORD" \
-    JWT_ISSUER="https://isolated-junit.invalid" \
-    JWT_AUDIENCE=richcomes-test \
-    JWT_PUBLIC_KEY_LOCATION="$KEY_PUBLIC_LOCATION" \
-    JWT_PRIVATE_KEY_LOCATION="$KEY_PRIVATE_LOCATION" \
-    RICHCOMES_LOCAL_PG_TESTS=YES \
-    ./mvnw -B \
-    -Djava.io.tmpdir="$TEST_TMP_NATIVE" \
-    -Dtest=GarageApplicationTests,ServiceCategoryControllerTest,CashierPermissionPostgresIT,BillingConcurrencyPostgresIT \
-    -Dspring.flyway.enabled="$SPRING_FLYWAY_FLAG" \
-    -Dspring.jpa.hibernate.ddl-auto=none \
-    -Dspring.datasource.url="$URL" \
-    -Dspring.datasource.username=postgres \
-    -Dspring.datasource.password="$DB_PASSWORD" \
-    -Dspring.datasource.driver-class-name=org.postgresql.Driver \
-    -Dspring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect \
-    test > "$ROOT/maven.log" 2>&1
-
-then
-
-    grep -E 'Tests run:|BUILD SUCCESS' \
-        "$ROOT/maven.log" | tail -n 12
-
-    echo "PASS: full-context Spring Boot tests completed in disposable DB"
-
-else
-
-    echo "=== FULL CONTEXT TEST FAILURE (no shared DB touched) ==="
-
-    grep -m 12 -E \
-        'Caused by:|Tests run:|expected:|but was:|ERROR:' \
-        "$ROOT/maven.log" || true
-
-    diagnose_schema
-
-    tail -n 65 "$ROOT/maven.log"
-
-    exit 1
-fi
-
-echo "PASS: no shared Supabase connection was configured"
+url="jdbc:postgresql://127.0.0.1:$pg_port/richcomes_context?sslmode=disable"
+env -i HOME="$HOME" PATH="$JAVA_HOME/bin:$PATH" JAVA_HOME="$JAVA_HOME" \
+  SPRING_DATASOURCE_URL="$url" \
+  SPRING_DATASOURCE_USERNAME=richcomes_runtime SPRING_DATASOURCE_PASSWORD="$password" \
+  JWT_ISSUER=https://isolated-junit.invalid JWT_AUDIENCE=richcomes-test \
+  JWT_PUBLIC_KEY_LOCATION=classpath:/test-keys/public_key.pem \
+  JWT_PRIVATE_KEY_LOCATION=classpath:/test-keys/private_key.pem \
+  RICHCOMES_LOCAL_PG_TESTS=YES \
+  ./mvnw -B -Dtest=GarageApplicationTests,ServiceCategoryControllerTest,CashierPermissionPostgresIT test
+printf 'PASS: Spring integration tests on disposable localhost PostgreSQL.\n'

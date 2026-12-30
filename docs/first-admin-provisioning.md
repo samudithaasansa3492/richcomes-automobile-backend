@@ -2,30 +2,14 @@
 
 ## Approval and scope
 
-This code includes V18/V19 SQL and an explicit operator command. It does not apply migrations
-to shared Supabase or provision an account there. Shared migration/data changes require
-separate approval. **Current merged Spring Boot startup disables Flyway by default** via `FLYWAY_ENABLED=false` (PR #36). Do not enable it against the shared V14 database until an actual recoverable backup and approved V15–V23 rollout exist. Older pre-PR #36 startup behavior was unsafe and is not current guidance.
+Use the explicit operator command only after approving the target and confirming the schema, required OWNER permissions, and recovery readiness. The Java entry point retains the name `FirstAdminCommand`. It provisions the first business OWNER. For technical ADMIN, use the separate [developer identity procedure](developer-identity-recovery.md).
 
-V18 seeds the identity roles; V19 corrects its original
-OWNER_ADMIN/TECHNICIAN role model. After V1–V19 the role definitions are:
-
-| Role | Member 1 permissions seeded |
-| --- | --- |
-| OWNER | employee:read, employee:create, employee:update, employee:deactivate, account:read, account:create, account:manage |
-| CASHIER | None; operational mapping is a separate integration step |
-| ADMIN | No business permission grants; a separate V20 technical identity receives only `technical:recovery` when eligible |
-
-TECHNICIAN is only an Employee position, not a system role. V19 preserves legacy
-owner grants and IDs, disables legacy technician accounts, and refuses ambiguous
-existing OWNER/ADMIN definitions. See [role-model.md](role-model.md) for boundaries,
-remaining implementation work, and the migration upgrade validation requirements.
-This command provisions the first client OWNER, never a developer ADMIN. Its Java
-class name is retained for invocation compatibility.
+See [staff and customer access model](role-model.md) for the role boundaries.
 
 ## Preconditions
 
 - Java 21 and dependencies built from the approved branch.
-- Migrations through V19 applied to the specifically approved target database (V20 additionally required for independent technical identities and recovery).
+- A compatible PostgreSQL `garage` schema with the required role and permission seeds on the approved target.
 - An existing active non-technician Employee with no UserAccount, and an unused username.
 - No enabled OWNER account linked to an active Employee.
 - A trusted operator with database privileges to read/lock the necessary rows and insert
@@ -64,8 +48,7 @@ Only a single PostgreSQL host/database and an optional sslmode query are accepte
 No password property, embedded URL credentials or arbitrary driver options are allowed.
 
 Do not put passwords in arguments, source, shell history or environment variables.
-The command loads only this explicit file, not application.properties or .env. It starts
-neither Spring Boot nor Flyway and does not require JWT signing keys.
+The command loads only this explicit file, not application.properties or .env. The command runs independently of Spring Boot and uses no JWT signing keys.
 
 ## Run explicitly in a terminal (Linux / Codespaces)
 
@@ -107,10 +90,8 @@ access-changing code must respect the locking protocol to preserve these guarant
 
 - Selected regression tests plus FirstAdminProvisionerTest, FirstAdminCommandTest and
   ProvisioningTargetTest. H2 tests exercise the command service, transaction rollback and
-  concurrent creation, but do not validate PostgreSQL seed SQL or its locking behavior.
-- On disposable PostgreSQL 17.12, V1–V15 Flyway fresh/upgrade migration and permissions checks passed (see [2026-11-15 validation evidence](validation-evidence-2026-11-15.md)).
-- Re-execute the seed SQL in an isolated test transaction and confirm no duplicate rows,
-  no description/extra-grant loss and stable existing IDs; roll back that test transaction.
+  concurrent creation, but do not validate PostgreSQL grants or locking behavior.
+- Verify the required role rows, OWNER permissions, and privileges with the approved synthetic PostgreSQL fixture.
 - Run the actual console command with synthetic hidden inputs in a PTY, validate enabled
   owner creation, matching PasswordEncoder hash and normal API login. Capture no secrets.
 - Verify refusals for existing active owner, duplicate links/usernames, inactive Employee,

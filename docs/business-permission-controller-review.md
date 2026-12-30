@@ -1,7 +1,6 @@
 # Business API permissions — controller-to-security review
 
-**2026-11-17 — source review on PR #31, not an authorization sign-off.**
-This is a map of implemented controller methods observed on the stacked feature branch and the `SecurityConfig` allowlist. It does not claim that every business workflow has been implemented or validated end-to-end. Unrecognized routes/methods intentionally fall through to `.anyRequest().denyAll()`.
+**Historical controller inventory from 2026-11-17.** Use it for policy context. For current method and route rules, see [SecurityConfig](../src/main/java/com/richcomes/garage/auth/config/SecurityConfig.java) and the [CASHIER permission allowlist](../src/main/java/com/richcomes/garage/auth/security/CashierDelegatablePermissions.java).
 
 ## Reviewed methods
 
@@ -47,7 +46,7 @@ This is a map of implemented controller methods observed on the stacked feature 
 5. **Support/test paths**: `/api/v1/history/test` and `/api/v1/notifications/test` are currently covered by their modules' authenticated GET-read rules. Verify whether these development-only endpoints should be removed before release.
 6. **Dual delegation APIs**: `customer:register` may be granted via legacy customer-registration delegation and the newer general-permission API. Both are OWNER-gated and serialize using the OWNER role lock, but currently record audit actions through different audit tables. Review a single canonical admin UI and reporting strategy.
 7. **Authorization testing**: Existing JWT tests cover role isolation and a real grant/revoke `vehicle:read` flow. Add module-owner-approved API smoke tests for each sensitive route before production. Database RLS/revoke for identity and audit tables does not replace backend per-request authorization.
-8. **Deployment**: PR #27 migrations must be approved and merged before PR #29 (V21), and then PR #31 (V22). Tests ran only against isolated PostgreSQL; never infer shared Supabase migration readiness from unit/context passes.
+8. **Deployment**: Confirm target schema compatibility and verified recovery before rollout. Use disposable PostgreSQL for integration checks.
 
 ## Default-deny rule
 
@@ -56,7 +55,7 @@ Any URL/method absent from the exact Spring Security allowlist, including unimpl
 
 ## Conservative high-impact CASHIER boundary — pre-approval decision (2026-11-17)
 
-Because the module owners have **not** approved CASHIER access to financial/PII and destructive operations, the runtime `CashierDelegatablePermissions.ALLOWED` list now *excludes* `customer:read`, `customer:manage`, `billing:read`, `report:read`, `report:export`, `service:delete`, `history:delete`, `reminder:delete`, and `notification:delete`. These remain **OWNER-accessible** through their existing role permissions and `SecurityConfig` route mappings. No SQL migration or backend module-controller routes were removed.
+Because the module owners have **not** approved CASHIER access to financial/PII and destructive operations, the runtime `CashierDelegatablePermissions.ALLOWED` list now *excludes* `customer:read`, `customer:manage`, `billing:read`, `report:read`, `report:export`, `service:delete`, `history:delete`, `reminder:delete`, and `notification:delete`. These remain **OWNER-accessible** through their existing role permissions and `SecurityConfig` route mappings.
 
 The **effective permission filter** also ignores historical CASHIER direct-grant rows for these nine operations, even when already persisted, and does not trust role-wide grants or JWT claims. The OWNER's delegation API refuses new grants, but accepts *revocation only* of those known legacy codes, with an audit event on actual change and idempotent no-op when already absent. The endpoint response omits ineffective legacy permissions; an OWNER should plan an audit/cleanup of old rows before wider rollout.
 
@@ -67,4 +66,4 @@ This is a safe **default-deny policy while waiting for module-owner signoff**, n
 
 The existing notification service can queue a message with a request-supplied recipient, and the reminder controller includes outbound send, cancel and update methods. Without module-owner approval for recipient validation, content policy, privacy and rate limiting, all `reminder:read`, `reminder:create`, `reminder:manage`, `notification:read`, and `notification:send` are also **OWNER-only**. These codes have been removed from the per-CASHIER effective permission allowlist and added to the audited legacy-revocation allowlist. The existing `reminder:delete` and `notification:delete` restrictions remain. Existing OWNER authorities and method-level routes stay intact. Persisted grants do not confer access; the OWNER can clean them up by audited revoke. Tests assert HTTP 403 for attempts by CASHIER with direct/role grants.
 
-Module owners must approve read scope, message recipients, outbound message rate limiting, delivery error handling, audit/privacy controls and the specific operations that a CASHIER truly needs before restoring any of these grants. No SMTP/SMS/provider rollout or shared database write is authorized by this change. The new source and tests require exact-commit CI/Codespaces rerun.
+Module owners must approve read scope, message recipients, outbound message rate limiting, delivery error handling, audit/privacy controls and the specific operations that a CASHIER truly needs before restoring any of these grants. No SMTP/SMS/provider rollout or shared database write is authorized by this change. Re-run the authorization and provider-boundary tests on the reviewed revision.

@@ -1,5 +1,6 @@
--- V31 operator-only deployment security, NOT a Flyway migration.
--- Run as database owner only on explicitly approved, frozen V31 target.
+-- Legacy operator-only privilege setup for the exact V31 recovery schema.
+-- Only the database owner may use this on an explicitly approved, frozen V31 target.
+-- For other schema versions, require a separate grant and policy review.
 -- No password or LOGIN: operator sets password privately after verification.
 BEGIN;
 SET LOCAL lock_timeout='5s';

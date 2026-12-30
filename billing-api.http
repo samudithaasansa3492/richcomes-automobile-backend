@@ -1,43 +1,5 @@
-### Calculate invoice subtotal
-POST http://localhost:8080/api/v1/billing/calculate
-Content-Type: application/json
-
-{
-  "items": [
-    {
-      "itemType": "LABOUR",
-      "description": "Oil-change labour",
-      "quantity": 1,
-      "unitPrice": 1500.00
-    },
-    {
-      "itemType": "PART",
-      "description": "Engine oil",
-      "quantity": 2.5,
-      "unitPrice": 2000.00
-    }
-  ]
-}
-
-### Retrieve an invoice
-GET http://localhost:8080/api/v1/billing/invoices/1
-Authorization: Basic {{billingUsername}} {{billingPassword}}
-
-### List service jobs
-GET http://localhost:8080/api/service-jobs
-Authorization: Basic {{billingUsername}} {{billingPassword}}
-
-### Get one service job
-GET http://localhost:8080/api/service-jobs/{{testJobId}}
-Authorization: Basic {{billingUsername}} {{billingPassword}}
-
-### Get labour lines for the job
-GET http://localhost:8080/api/service-job-items/job/{{testJobId}}
-Authorization: Basic {{billingUsername}} {{billingPassword}}
-
-### Get part lines for the job
-GET http://localhost:8080/api/service-job-parts/job/{{testJobId}}
-Authorization: Basic {{billingUsername}} {{billingPassword}}
+# Use synthetic local credentials in http-client.private.env.json.
+# Run Login first with an account that has access to the requested routes.
 
 ### Login
 POST http://localhost:8080/api/auth/login
@@ -62,6 +24,28 @@ Content-Type: application/json
     }
 %}
 
+### Calculate invoice subtotal
+POST http://localhost:8080/api/v1/billing/calculate
+Authorization: Bearer {{billingToken}}
+Content-Type: application/json
+
+{
+  "items": [
+    {
+      "itemType": "LABOUR",
+      "description": "Oil-change labour",
+      "quantity": 1,
+      "unitPrice": 1500.00
+    },
+    {
+      "itemType": "PART",
+      "description": "Engine oil",
+      "quantity": 2.5,
+      "unitPrice": 2000.00
+    }
+  ]
+}
+
 ### Load job details
 GET http://localhost:8080/api/service-jobs/{{testJobId}}
 Authorization: Bearer {{billingToken}}
@@ -78,11 +62,6 @@ Authorization: Bearer {{billingToken}}
 GET http://localhost:8080/api/v1/billing/invoices/1
 Authorization: Bearer {{billingToken}}
 
-### List invoices
+### Verify invoice collection remains denied for the current route policy (expect 403)
 GET http://localhost:8080/api/v1/billing/invoices?page=0&size=20
-
-### Filter by customer and status
-GET http://localhost:8080/api/v1/billing/invoices?customerId=2&status=DRAFT
-
-### Filter by job
-GET http://localhost:8080/api/v1/billing/invoices?serviceJobId=10
+Authorization: Bearer {{billingToken}}

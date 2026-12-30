@@ -86,7 +86,7 @@ def main():
         if not same:
             result = 1
         lines.append('Result: ' + ('PASS (selected Java/H2 scope)' if result == 0 else 'NOT VALIDATED / FAILED'))
-        lines.append('No full suite, real SMTP, application startup, provisioning command invocation, Flyway, Docker or shared database validation.')
+        lines.append('Scope: selected Java/H2 tests with local fixtures and no external services.')
         lines.append('Only suite counts are extracted; XML system properties and test failure payloads are excluded.')
         lines.append('End UTC: ' + datetime.datetime.now(datetime.timezone.utc).isoformat())
         report.write_text('\n'.join(lines) + '\n')

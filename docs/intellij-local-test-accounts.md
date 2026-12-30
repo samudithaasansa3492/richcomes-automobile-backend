@@ -1,53 +1,30 @@
-# IntelliJ IDEA teammates: test JWT login immediately (NO shared Supabase)
+# Local JWT test accounts
 
-**Fastest safe testing path:** run the already-verified private Docker Compose backend from the IntelliJ IDEA terminal, seed disposable accounts with a separate command, and use Postman or IntelliJ's HTTP Client to call it. Your actual Supabase project is **not** involved. Docker, Docker Compose v2, OpenSSL, curl and Python 3 are required. Run these commands in a Linux / WSL / Git Bash environment with Docker available. From the repository checkout:
+Prepare a disposable native PostgreSQL database named `richcomes_team` with a compatible `garage` schema, seeded OWNER and CASHIER roles, and an empty `garage.user_accounts` table. Use a PostgreSQL Unix socket in a private directory you own (mode `0700`), outside the repository. The `postgres` role must be able to authenticate over that socket. Use synthetic data only.
 
-```bash
-git switch main
-git pull --ff-only origin main
-bash scripts/team-dev.sh up
-bash scripts/team-dev.sh verify
+Run the backend in IntelliJ using `GarageApplication` and configure its runtime environment from [`.env.example`](../.env.example). Point the JDBC URL at the disposable local database, use a throwaway matching RSA key pair outside Git, set `PORT=18080`, and keep the API on loopback. Set `SERVER_ADDRESS=127.0.0.1` for this local run. Supply values in the IDE environment instead of creating a `.env` file in the checkout used by the seeder.
+
+In a POSIX shell from the repository root, with `psql`, OpenSSL, curl, and Python 3 available:
+
+```sh
+export RICHCOMES_LOCAL_PG_TESTS=YES
+export RICHCOMES_LOCAL_PG_SOCKET=/absolute/path/to/private/postgres-socket
 bash scripts/seed-team-dev-accounts.sh create
 ```
 
-The seed script generates two strong random passwords locally, creates one **enabled synthetic OWNER** and one **enabled synthetic CASHIER** with BCrypt hashes, then **actually calls** `POST /api/auth/login` for both and checks the OWNER can read `GET /api/employees` while CASHIER gets HTTP 403. It **refuses to seed** any database other than the local `richcomes-team-<UID>` Docker Compose database with no published PostgreSQL port and exact V26 Flyway history. It also refuses if *any* user already exists, to avoid replacing existing credentials. It never uses the shared Supabase project, existing team employee or live credentials.
+Set `RICHCOMES_LOCAL_PG_PORT` if the socket uses a port other than `5432`, or `RICHCOMES_TEAM_PORT` if the backend uses a port other than `18080`. The seeder creates two accounts with random passwords and verifies both against the local API. OWNER must receive HTTP 200 from `GET /api/employees`, and CASHIER must receive 403. Run the script with `verify` to repeat the HTTP checks. It stores the passwords in `test-user-logins.txt` in the private socket directory (mode `0600`).
 
-The passwords are **not fixed or stored in Git**. Only on **your own private machine**, read:
-
-```bash
-cat "$HOME/.local/state/richcomes-team-dev/test-user-logins.txt"
-```
-
-This mode starts a containerized Spring Boot application accessible at `http://127.0.0.1:18080`. **Do not forward port 18080 publicly.** On the same machine, use IntelliJ HTTP Client (create a local untracked `.http` scratch file) or Postman:
+For a manual check in a private HTTP Client scratch file or Postman:
 
 ```http
-### Login as synthetic owner; replace the password with yours from the private file
 POST http://127.0.0.1:18080/api/auth/login
 Content-Type: application/json
 
-{"username":"test.owner","password":"<YOUR-LOCALLY-GENERATED-OWNER-PASSWORD>"}
+{"username":"test.owner","password":"<local-password>"}
 
-### Owner permission test (set token from successful login first)
+###
 GET http://127.0.0.1:18080/api/employees
-Authorization: Bearer <ACCESS_TOKEN_FROM_LOGIN>
-
-### Cashier login also works; /api/employees is intentionally forbidden
+Authorization: Bearer <local-token>
 ```
 
-**Roles:** OWNER has the approved business permissions; CASHIER does not inherit OWNER privileges and has **no blanket role permissions**. Granting a specific cashier permission is a separate owner-authorized task. ADMIN is for technical recovery only, and CUSTOMER enrollment requires real proofing — no shortcuts or admin/customer dummy accounts are created by this script. This covers the common question “do we have test roles and accounts?”: role definitions were already seeded by V26 Flyway; the two local user accounts are created only when you run the opt-in seed script.
-
-**If you want to debug Java source code using IntelliJ's green Run button**, the above setup runs the backend in Docker, not the IDE JVM. It is ideal for API integration tests, but your uncommitted code edits are not automatically executed until you rebuild the container. For actual IDE step-debugging use a separate approved **local-only PostgreSQL instance** bound to `127.0.0.1`, configure IDE runtime `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_ISSUER`, `JWT_AUDIENCE` and privately generated RSA PEM key locations, and enable Flyway only for that disposable empty database. **Never point an IDE run configuration with `FLYWAY_ENABLED=true` at shared Supabase.** The [team local backend guide](team-disposable-backend.md) provides the supported baseline.
-
-**View local verification again:**
-
-```bash
-bash scripts/seed-team-dev-accounts.sh verify
-```
-
-**Destroy all local database data, local passwords and throwaway PEM keys:**
-
-```bash
-bash scripts/team-dev.sh down
-```
-
-Each teammate runs their own separate instance and generates unique passwords. Never send the generated passwords, JWTs or private PEM files to a WhatsApp group, Git repository, tickets or assistant chat. Never run this local test script against a real customer database.
+For repeatable automated checks without a running backend, see [test database safety](test-database-safety.md). Keep credentials, tokens, and private PEM files on the local workstation.
