@@ -19,6 +19,8 @@ public interface InvoiceRepository extends
         JpaRepository<Invoice, Long>,
         JpaSpecificationExecutor<Invoice> {
 
+    long countByStatus(InvoiceStatus status);
+
     Optional<Invoice> findFirstByServiceJobIdAndStatusNotOrderByIdDesc(
             Integer serviceJobId,
             InvoiceStatus status

@@ -42,6 +42,12 @@ public class PaymentController {
         );
     }
 
+    /** Compatibility entry point retained for existing direct controller tests. */
+    public ResponseEntity<PaymentResponse> recordPayment(
+            Long invoiceId, PaymentCreateRequest request) {
+        return ResponseEntity.ok(paymentService.recordPayment(invoiceId, request));
+    }
+
     @GetMapping("/invoices/{invoiceId}/payments")
     public ResponseEntity<List<PaymentResponse>> getPayments(
             @PathVariable Long invoiceId

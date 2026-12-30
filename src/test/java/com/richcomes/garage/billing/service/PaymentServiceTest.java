@@ -8,6 +8,8 @@ import com.richcomes.garage.billing.enums.InvoiceStatus;
 import com.richcomes.garage.billing.enums.PaymentMethod;
 import com.richcomes.garage.billing.repository.InvoiceRepository;
 import com.richcomes.garage.billing.repository.PaymentRepository;
+import com.richcomes.garage.billing.repository.CashLedgerEntryRepository;
+import com.richcomes.garage.billing.entity.CashLedgerEntry;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -25,6 +27,37 @@ import java.util.List;
 import com.richcomes.garage.billing.dto.PaymentSummaryResponse;
 
 class PaymentServiceTest {
+
+    @Test
+    void successfulPaymentPostsReceiptToCashLedger() {
+        InvoiceRepository invoices = mock(InvoiceRepository.class);
+        PaymentRepository payments = mock(PaymentRepository.class);
+        CashLedgerEntryRepository ledger = mock(CashLedgerEntryRepository.class);
+        PaymentService service = new PaymentService(invoices, payments, ledger);
+        Invoice invoice = mock(Invoice.class);
+        when(invoice.getId()).thenReturn(10L);
+        when(invoice.getStatus()).thenReturn(InvoiceStatus.ISSUED);
+        when(invoice.getTotalAmount()).thenReturn(new BigDecimal("100.00"));
+        when(invoices.findByIdForUpdate(10L)).thenReturn(Optional.of(invoice));
+        when(payments.sumAmountByInvoiceId(10L)).thenReturn(new BigDecimal("60.00"));
+        when(payments.save(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        PaymentCreateRequest request = new PaymentCreateRequest();
+        request.setAmount(new BigDecimal("40.00"));
+        request.setPaymentMethod(PaymentMethod.CASH);
+        request.setReferenceNo("RCPT-10-2");
+
+        PaymentResponse response = service.recordPayment(10L, request, "cashier.one");
+
+        assertEquals(10L, response.getInvoiceId());
+        assertEquals(new BigDecimal("40.00"), response.getAmount());
+        verify(invoice).markPaid();
+        verify(ledger).save(argThat(entry -> entry.getInvoice() == invoice
+                && entry.getAmount().equals(new BigDecimal("40.00"))
+                && entry.getPaymentMethod() == PaymentMethod.CASH
+                && entry.getReferenceNo().equals("RCPT-10-2")
+                && entry.getCreatedBy().equals("cashier.one")));
+    }
 
     private PaymentService service(InvoiceRepository invoices, PaymentRepository payments) {
         return new PaymentService(invoices, payments);
