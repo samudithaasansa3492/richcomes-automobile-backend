@@ -2,26 +2,26 @@ package com.richcomes.garage.service.service.impl;
 
 import com.richcomes.garage.history.integration.JobCompletionHistoryAdapter;
 import com.richcomes.garage.history.integration.JobCompletionHistoryAdapter.JobCompletionRequest;
-import com.richcomes.garage.history.service.ServiceHistoryService;
 import com.richcomes.garage.service.dto.ServiceJobDTO;
 import com.richcomes.garage.service.entity.ServiceJob;
 import com.richcomes.garage.service.repository.ServiceJobRepository;
-import com.richcomes.garage.service.service.ServiceJobService;
+import com.richcomes.garage.service.service.ServiceJobPartService;
 import com.richcomes.garage.vehicle.entity.Vehicle;
-import com.richcomes.garage.vehicle.repository.VehicleRepository;
 import com.richcomes.garage.vehicle.service.VehicleService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
+import org.mockito.InOrder;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 import java.util.UUID;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -42,12 +42,12 @@ class ServiceJobServiceImplIntegrationTest {
     private JobCompletionHistoryAdapter historyAdapter;
 
     @Mock
-    private VehicleRepository vehicleRepository;
+    private ServiceJobPartService jobPartService;
 
     @InjectMocks
     private ServiceJobServiceImpl serviceJobService;
 
-    private ServiceJob completedJob;
+    private ServiceJob job;
     private Vehicle testVehicle;
 
     @BeforeEach
@@ -57,24 +57,23 @@ class ServiceJobServiceImplIntegrationTest {
         ReflectionTestUtils.setField(testVehicle, "id", 10L);
         ReflectionTestUtils.setField(testVehicle, "currentMileage", 50000.0);
 
-        // Create completed job
-        completedJob = new ServiceJob();
-        ReflectionTestUtils.setField(completedJob, "id", 100L);
-        ReflectionTestUtils.setField(completedJob, "jobNo", "JOB-0001");
-        ReflectionTestUtils.setField(completedJob, "vehicleId", 10L);
-        ReflectionTestUtils.setField(completedJob, "customerId", 1L);
-        ReflectionTestUtils.setField(completedJob, "assignedEmployeeId",UUID.fromString("550e8400-e29b-41d4-a716-446655440000"));
-        ReflectionTestUtils.setField(completedJob, "status", ServiceJob.JobStatus.COMPLETED);
-        ReflectionTestUtils.setField(completedJob, "jobDate", LocalDateTime.of(2024, 1, 15, 9, 0));
-        ReflectionTestUtils.setField(completedJob, "actualCompletionDate", LocalDateTime.of(2024, 1, 15, 17, 0));
-        ReflectionTestUtils.setField(completedJob, "complaintDescription", "Oil change and filter replacement");
-        ReflectionTestUtils.setField(completedJob, "notes", "Customer requested synthetic oil");
+        // Create an active job
+        job = new ServiceJob();
+        ReflectionTestUtils.setField(job, "id", 100L);
+        ReflectionTestUtils.setField(job, "jobNo", "JOB-0001");
+        ReflectionTestUtils.setField(job, "vehicleId", 10L);
+        ReflectionTestUtils.setField(job, "customerId", 1L);
+        ReflectionTestUtils.setField(job, "assignedEmployeeId",UUID.fromString("550e8400-e29b-41d4-a716-446655440000"));
+        ReflectionTestUtils.setField(job, "status", ServiceJob.JobStatus.IN_PROGRESS);
+        ReflectionTestUtils.setField(job, "jobDate", LocalDateTime.of(2024, 1, 15, 9, 0));
+        ReflectionTestUtils.setField(job, "complaintDescription", "Oil change and filter replacement");
+        ReflectionTestUtils.setField(job, "notes", "Customer requested synthetic oil");
     }
 
     @Test
     void updateJobStatus_toCompleted_createsServiceHistory() {
         // Given
-        when(repository.findById(100L)).thenReturn(Optional.of(completedJob));
+        when(repository.findLockedById(100L)).thenReturn(Optional.of(job));
         when(repository.save(any(ServiceJob.class))).thenAnswer(inv -> inv.getArgument(0));
         when(vehicleService.getVehicleEntityById(10L)).thenReturn(testVehicle);
         when(historyAdapter.createHistoryFromJobCompletion(any(JobCompletionRequest.class)))
@@ -89,7 +88,11 @@ class ServiceJobServiceImplIntegrationTest {
 
         // Verify history adapter was called with correct data
         ArgumentCaptor<JobCompletionRequest> captor = ArgumentCaptor.forClass(JobCompletionRequest.class);
-        verify(historyAdapter).createHistoryFromJobCompletion(captor.capture());
+        InOrder order = inOrder(repository, jobPartService, historyAdapter);
+        order.verify(repository).findLockedById(100L);
+        order.verify(jobPartService).validateStockFinalization(100L);
+        order.verify(repository).save(job);
+        order.verify(historyAdapter).createHistoryFromJobCompletion(captor.capture());
 
         JobCompletionRequest request = captor.getValue();
         assertEquals(100L, request.getJobId());
@@ -103,8 +106,11 @@ class ServiceJobServiceImplIntegrationTest {
 
     @Test
     void updateJobStatus_toClosed_createsServiceHistory() {
+        // Existing behavior only; Member01 policy requires a separate fix.
+        job.setStatus(ServiceJob.JobStatus.COMPLETED);
+        job.setActualCompletionDate(LocalDateTime.of(2024, 1, 15, 17, 0));
         // Given
-        when(repository.findById(100L)).thenReturn(Optional.of(completedJob));
+        when(repository.findLockedById(100L)).thenReturn(Optional.of(job));
         when(repository.save(any(ServiceJob.class))).thenAnswer(inv -> inv.getArgument(0));
         when(vehicleService.getVehicleEntityById(10L)).thenReturn(testVehicle);
         when(historyAdapter.createHistoryFromJobCompletion(any(JobCompletionRequest.class)))
@@ -116,12 +122,13 @@ class ServiceJobServiceImplIntegrationTest {
         // Then
         assertEquals(ServiceJob.JobStatus.CLOSED.name(), result.getStatus());
         verify(historyAdapter).createHistoryFromJobCompletion(any(JobCompletionRequest.class));
+        verifyNoInteractions(jobPartService);
     }
 
     @Test
     void updateJobStatus_toInProgress_doesNotCreateHistory() {
         // Given
-        when(repository.findById(100L)).thenReturn(Optional.of(completedJob));
+        when(repository.findLockedById(100L)).thenReturn(Optional.of(job));
         when(repository.save(any(ServiceJob.class))).thenAnswer(inv -> inv.getArgument(0));
 
         // When
@@ -130,12 +137,13 @@ class ServiceJobServiceImplIntegrationTest {
         // Then
         assertEquals(ServiceJob.JobStatus.IN_PROGRESS.name(), result.getStatus());
         verify(historyAdapter, never()).createHistoryFromJobCompletion(any());
+        verifyNoInteractions(jobPartService);
     }
 
     @Test
     void updateJobStatus_toCancelled_doesNotCreateHistory() {
         // Given
-        when(repository.findById(100L)).thenReturn(Optional.of(completedJob));
+        when(repository.findLockedById(100L)).thenReturn(Optional.of(job));
         when(repository.save(any(ServiceJob.class))).thenAnswer(inv -> inv.getArgument(0));
 
         // When
@@ -144,12 +152,14 @@ class ServiceJobServiceImplIntegrationTest {
         // Then
         assertEquals(ServiceJob.JobStatus.CANCELLED.name(), result.getStatus());
         verify(historyAdapter, never()).createHistoryFromJobCompletion(any());
+        verifyNoInteractions(jobPartService);
     }
 
     @Test
     void updateJobStatus_withHistoryAdapterFailure_logsErrorAndContinues() {
+        // Characterizes existing behavior, NOT the proposed rollback policy.
         // Given
-        when(repository.findById(100L)).thenReturn(Optional.of(completedJob));
+        when(repository.findLockedById(100L)).thenReturn(Optional.of(job));
         when(repository.save(any(ServiceJob.class))).thenAnswer(inv -> inv.getArgument(0));
         when(vehicleService.getVehicleEntityById(10L)).thenReturn(testVehicle);
         when(historyAdapter.createHistoryFromJobCompletion(any(JobCompletionRequest.class)))
@@ -169,7 +179,7 @@ class ServiceJobServiceImplIntegrationTest {
         ReflectionTestUtils.setField(vehicleNoMileage, "id", 10L);
         ReflectionTestUtils.setField(vehicleNoMileage, "currentMileage", null);
 
-        when(repository.findById(100L)).thenReturn(Optional.of(completedJob));
+        when(repository.findLockedById(100L)).thenReturn(Optional.of(job));
         when(repository.save(any(ServiceJob.class))).thenAnswer(inv -> inv.getArgument(0));
         when(vehicleService.getVehicleEntityById(10L)).thenReturn(vehicleNoMileage);
         when(historyAdapter.createHistoryFromJobCompletion(any(JobCompletionRequest.class)))
@@ -183,5 +193,21 @@ class ServiceJobServiceImplIntegrationTest {
         ArgumentCaptor<JobCompletionRequest> captor = ArgumentCaptor.forClass(JobCompletionRequest.class);
         verify(historyAdapter).createHistoryFromJobCompletion(captor.capture());
         assertEquals(0, captor.getValue().getOdometer());
+    }
+    @Test
+    void updateJobStatus_whenStockFinalizationFails_doesNotCompleteJob() {
+        when(repository.findLockedById(100L)).thenReturn(Optional.of(job));
+        doThrow(new ResponseStatusException(HttpStatus.CONFLICT, "Invalid stock deduction"))
+                .when(jobPartService).validateStockFinalization(100L);
+
+        ResponseStatusException failure = assertThrows(ResponseStatusException.class,
+                () -> serviceJobService.updateJobStatus(100L, ServiceJob.JobStatus.COMPLETED));
+
+        assertEquals(409, failure.getStatusCode().value());
+        assertEquals(ServiceJob.JobStatus.IN_PROGRESS, job.getStatus());
+        assertNull(job.getActualCompletionDate());
+        verify(jobPartService).validateStockFinalization(100L);
+        verify(repository, never()).save(any(ServiceJob.class));
+        verifyNoInteractions(historyAdapter, vehicleService);
     }
 }

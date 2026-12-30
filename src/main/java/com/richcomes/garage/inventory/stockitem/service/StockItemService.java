@@ -174,7 +174,7 @@ public class StockItemService {
 
         validateRequest(request);
 
-        StockItem item = findItem(id);
+        StockItem item = findItemForUpdate(id);
 
         String itemCode = request.getItemCode().trim();
         String barcode = normalizeBarcode(request.getBarcode());
@@ -232,7 +232,7 @@ public class StockItemService {
     @Transactional
     public void deactivateItem(Long id) {
 
-        StockItem item = findItem(id);
+        StockItem item = findItemForUpdate(id);
         item.setActive(false);
         itemRepository.save(item);
     }
@@ -241,7 +241,7 @@ public class StockItemService {
     @Transactional
     public void activateItem(Long id) {
 
-        StockItem item = findItem(id);
+        StockItem item = findItemForUpdate(id);
 
         if (!item.getCategory().isActive()) {
             throw new ResponseStatusException(
@@ -399,6 +399,21 @@ public class StockItemService {
         }
 
         return itemRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Stock item not found"
+                ));
+    }
+
+    // Use the same row lock as inventory stock movements for all item writes.
+    private StockItem findItemForUpdate(Long id) {
+        if (id == null || id <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Valid stock item ID is required"
+            );
+        }
+        return itemRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Stock item not found"

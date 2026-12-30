@@ -19,6 +19,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 
 @Service
 public class StockMovementService {
@@ -128,6 +130,8 @@ public class StockMovementService {
 
         BigDecimal storeBefore = balance.getQuantity();
         validateExistingBalance(item, storeBefore, "selected store stock");
+
+        validateStoreConsistency(item, balance);
 
         boolean increase = type == StockTransactionType.ADJUSTMENT_IN;
         BigDecimal globalAfter = increase
@@ -275,6 +279,33 @@ public class StockMovementService {
                 && quantity.stripTrailingZeros().scale() > 0) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT, "PCS item has fractional " + label + " balance");
+        }
+    }
+
+    // The parent stock item write lock serializes all compliant stock writers.
+    private void validateStoreConsistency(StockItem item, StoreStockBalance selected) {
+        BigDecimal total = ZERO;
+        Set<Long> stores = new HashSet<>();
+        boolean selectedFound = false;
+        Long selectedId = selected.getStoreLocation().getId();
+        for (StoreStockBalance row : storeStockBalanceRepository.findByStockItemId(item.getId())) {
+            if (row == null || row.getStoreLocation() == null
+                    || row.getStoreLocation().getId() == null
+                    || row.getStockItem() == null
+                    || !item.getId().equals(row.getStockItem().getId())
+                    || !stores.add(row.getStoreLocation().getId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Invalid store balance; inventory reconciliation required");
+            }
+            validateExistingBalance(item, row.getQuantity(), "store stock");
+            if (selectedId.equals(row.getStoreLocation().getId())) {
+                selectedFound = row.getQuantity().compareTo(selected.getQuantity()) == 0;
+            }
+            total = total.add(row.getQuantity());
+        }
+        if (!selectedFound || total.compareTo(item.getCurrentQuantity()) != 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Global and store stock balances disagree; inventory reconciliation required");
         }
     }
 
