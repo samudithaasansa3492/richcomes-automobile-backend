@@ -13,5 +13,7 @@ public interface SupplierRepository
 
     Optional<Supplier> findByTinNumber(String tinNumber);
 
+    boolean existsBySupplierNameIgnoreCaseAndIdNot(String supplierName, Long id);
+
     boolean existsBySupplierNameIgnoreCase(String supplierName);
 }

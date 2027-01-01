@@ -99,4 +99,24 @@ public class GRNItemResponse {
             BigDecimal allocatedQuantity
     ) {
     }
+
+    private java.math.BigDecimal packSize;
+    public java.math.BigDecimal getPackSize() { return packSize; }
+    public void setPackSize(java.math.BigDecimal value) { this.packSize = value; }
+
+    private Integer packCount;
+    public Integer getPackCount() { return packCount; }
+    public void setPackCount(Integer value) { this.packCount = value; }
+
+    private java.math.BigDecimal inputCost;
+    public java.math.BigDecimal getInputCost() { return inputCost; }
+    public void setInputCost(java.math.BigDecimal value) { this.inputCost = value; }
+
+    private String unit;
+    public String getUnit() { return unit; }
+    public void setUnit(String value) { this.unit = value; }
+
+    private String categoryName;
+    public String getCategoryName() { return categoryName; }
+    public void setCategoryName(String value) { this.categoryName = value; }
 }

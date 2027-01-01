@@ -22,10 +22,31 @@ public class StockItemController {
         this.service = service;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate db;
+
+    public record VehicleOption(String type, String name) {}
+
+    @GetMapping("/vehicle-options")
+    public List<VehicleOption> vehicleOptions() {
+        return db.query("""
+            SELECT vehicle_type, model_name FROM garage.inventory_vehicle_options
+            ORDER BY display_order, vehicle_type, model_name
+            """, (row, index) -> new VehicleOption(row.getString(1), row.getString(2)));
+    }
+
+    private static void checkCatalogueInput(StockItemRequest request) {
+        if (request.getUnitCost()!=null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Record purchase cost through a GRN");
+        }
+    }
+
     // CREATE STOCK ITEM
     @PostMapping
     public ResponseEntity<StockItemResponse> createItem(
             @Valid @RequestBody StockItemRequest request) {
+        checkCatalogueInput(request);
 
         StockItemResponse response = service.createItem(request);
 
@@ -71,6 +92,7 @@ public class StockItemController {
     public ResponseEntity<StockItemResponse> updateItem(
             @PathVariable Long id,
             @Valid @RequestBody StockItemRequest request) {
+        checkCatalogueInput(request);
 
         return ResponseEntity.ok(service.updateItem(id, request));
     }

@@ -37,4 +37,6 @@ public interface StockTransactionRepository
             String referenceType,
             Long referenceId
     );
+
+    java.util.Optional<StockTransaction> findFirstByStockItemIdOrderByIdDesc(Long stockItemId);
 }

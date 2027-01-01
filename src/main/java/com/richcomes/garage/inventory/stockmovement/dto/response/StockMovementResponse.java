@@ -7,6 +7,13 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 public class StockMovementResponse {
+    private BigDecimal packSize;
+    public BigDecimal getPackSize() { return packSize; }
+    public void setPackSize(BigDecimal value) { packSize = value; }
+
+    private Integer packCount;
+    public Integer getPackCount() { return packCount; }
+    public void setPackCount(Integer value) { packCount = value; }
 
     private Long id;
     private Long stockItemId;

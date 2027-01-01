@@ -172,4 +172,32 @@ public class StockItem {
     public void setVersion(Long version) {
         this.version = version;
     }
+
+    @Column(name = "bin_location", length = 100)
+    private String binLocation;
+
+    public String getBinLocation() { return binLocation; }
+    public void setBinLocation(String value) { this.binLocation = value; }
+
+    @Column(name = "vehicle_type", length = 60)
+    private String vehicleType;
+
+    public String getVehicleType() { return vehicleType; }
+    public void setVehicleType(String value) { this.vehicleType = value; }
+
+    @ElementCollection
+    @org.hibernate.annotations.BatchSize(size = 64)
+    @CollectionTable(name = "stock_item_suppliers", joinColumns = @JoinColumn(name = "stock_item_id"))
+    @Column(name = "supplier_id", nullable = false)
+    private java.util.Set<Long> supplierIds = new java.util.LinkedHashSet<>();
+
+    public java.util.Set<Long> getSupplierIds() { return supplierIds; }
+
+    @ElementCollection
+    @org.hibernate.annotations.BatchSize(size = 64)
+    @CollectionTable(name = "stock_item_vehicle_models", joinColumns = @JoinColumn(name = "stock_item_id"))
+    @Column(name = "model_name", nullable = false, length = 150)
+    private java.util.Set<String> vehicleModels = new java.util.LinkedHashSet<>();
+
+    public java.util.Set<String> getVehicleModels() { return vehicleModels; }
 }

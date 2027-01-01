@@ -110,4 +110,28 @@ public class GRN {
     public LocalDateTime getCreatedAt() {
         return createdAt;
     }
+
+    private String invoiceNumber;
+    public String getInvoiceNumber() { return invoiceNumber; }
+    public void setInvoiceNumber(String value) { this.invoiceNumber = value; }
+
+    private java.time.LocalDate purchaseDate;
+    public java.time.LocalDate getPurchaseDate() { return purchaseDate; }
+    public void setPurchaseDate(java.time.LocalDate value) { this.purchaseDate = value; }
+
+    private String recordedBy;
+    public String getRecordedBy() { return recordedBy; }
+    public void setRecordedBy(String value) { this.recordedBy = value; }
+
+    private String reversalReason;
+    public String getReversalReason() { return reversalReason; }
+    public void setReversalReason(String value) { this.reversalReason = value; }
+
+    private java.time.LocalDate reversalDate;
+    public java.time.LocalDate getReversalDate() { return reversalDate; }
+    public void setReversalDate(java.time.LocalDate value) { this.reversalDate = value; }
+
+    private Long reversedBy;
+    public Long getReversedBy() { return reversedBy; }
+    public void setReversedBy(Long value) { this.reversedBy = value; }
 }
