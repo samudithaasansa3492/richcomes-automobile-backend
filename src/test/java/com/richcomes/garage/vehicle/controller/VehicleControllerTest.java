@@ -4,6 +4,8 @@ import com.richcomes.garage.vehicle.dto.VehicleResponse;
 import com.richcomes.garage.vehicle.enums.VehicleStatus;
 import com.richcomes.garage.vehicle.service.VehicleService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -51,11 +53,7 @@ class VehicleControllerTest {
                         .content("""
                                 {
                                   "vehicleNumber": "ABC-1234",
-                                  "customerId": 10,
-                                  "vehicleType": "Car",
-                                  "brand": "Toyota",
-                                  "model": "Corolla",
-                                  "currentMileage": 25000
+                                  "customerId": 10
                                 }
                                 """))
                 .andExpect(status().isCreated())
@@ -77,6 +75,16 @@ class VehicleControllerTest {
                                 """))
                 .andExpect(status().isBadRequest());
 
+        verifyNoInteractions(vehicleService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"vehicleNumber\":\"ABC-1234\"}", "{\"customerId\":10}",
+            "{\"vehicleNumber\":\"ABC-1234\",\"customerId\":10,\"currentMileage\":-1}",
+            "{\"vehicleNumber\":\"ABC-1234\",\"customerId\":10,\"currentMileage\":\"not-a-number\"}"})
+    void rejectsMissingRequiredFieldsAndInvalidMileage(String body) throws Exception {
+        mockMvc.perform(post("/api/v1/vehicles").contentType("application/json").content(body))
+                .andExpect(status().isBadRequest());
         verifyNoInteractions(vehicleService);
     }
 
@@ -142,12 +150,12 @@ class VehicleControllerTest {
     }
 
     @Test
-    void updateVehicleRejectsBlankVehicleType() throws Exception {
+    void updateVehicleRejectsExcessivelyLongVehicleType() throws Exception {
         mockMvc.perform(put("/api/v1/vehicles/1")
                         .contentType("application/json")
                         .content("""
                                 {
-                                  "vehicleType": "   "
+                                  "vehicleType": "123456789012345678901234567890123456789012345678901"
                                 }
                                 """))
                 .andExpect(status().isBadRequest());

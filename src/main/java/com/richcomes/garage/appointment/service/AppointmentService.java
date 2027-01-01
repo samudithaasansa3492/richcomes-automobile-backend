@@ -10,10 +10,7 @@ import com.richcomes.garage.appointment.enums.AppointmentStatus;
 import com.richcomes.garage.appointment.repository.AppointmentRepository;
 import com.richcomes.garage.auth.security.AccountPrincipal;
 import com.richcomes.garage.customer.entity.Customer;
-import com.richcomes.garage.customer.enums.CustomerStatus;
-import com.richcomes.garage.customer.service.CustomerService;
 import com.richcomes.garage.vehicle.entity.Vehicle;
-import com.richcomes.garage.vehicle.enums.VehicleStatus;
 import com.richcomes.garage.vehicle.service.VehicleService;
 
 import org.springframework.http.HttpStatus;
@@ -43,16 +40,13 @@ public class AppointmentService {
             );
 
     private final AppointmentRepository appointmentRepository;
-    private final CustomerService customerService;
     private final VehicleService vehicleService;
 
     public AppointmentService(
             AppointmentRepository appointmentRepository,
-            CustomerService customerService,
             VehicleService vehicleService) {
 
         this.appointmentRepository = appointmentRepository;
-        this.customerService = customerService;
         this.vehicleService = vehicleService;
     }
 
@@ -126,34 +120,8 @@ public class AppointmentService {
         Appointment appointment = new Appointment();
 
         if (customerId != null) {
-            Customer customer = customerService
-                    .getCustomerEntityById(customerId);
-
-            Vehicle vehicle = vehicleService
-                    .getVehicleEntityById(vehicleId);
-
-            if (customer.getStatus() != CustomerStatus.ACTIVE) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
-                        "Customer is not active"
-                );
-            }
-
-            if (vehicle.getStatus() != VehicleStatus.ACTIVE) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
-                        "Vehicle is not active"
-                );
-            }
-
-            if (vehicle.getCustomer() == null
-                    || !customer.getId().equals(vehicle.getCustomer().getId())) {
-
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
-                        "Vehicle does not belong to the selected customer"
-                );
-            }
+            Vehicle vehicle = vehicleService.requireActiveVehicleForWork(vehicleId, customerId);
+            Customer customer = vehicle.getCustomer();
 
             if (!customer.getName().trim().equalsIgnoreCase(customerName.trim())
                     || !customer.getMobile().equals(mobile)
@@ -174,6 +142,7 @@ public class AppointmentService {
                     normalizeVehicleNumber(vehicle.getVehicleNumber())
             );
         } else {
+
             appointment.setCustomerName(customerName.trim());
             appointment.setCustomerMobile(mobile);
             appointment.setVehicleNumber(vehicleNumber);
@@ -237,33 +206,8 @@ public class AppointmentService {
             );
         }
 
-        Customer customer = customerService
-                .getCustomerEntityById(principal.customerId());
-
-        if (customer.getStatus() != CustomerStatus.ACTIVE) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "Customer account is not active"
-            );
-        }
-
-        Vehicle vehicle = vehicleService
-                .getVehicleEntityById(request.getVehicleId());
-
-        if (vehicle.getCustomer() == null
-                || !customer.getId().equals(vehicle.getCustomer().getId())) {
-            throw new ResponseStatusException(
-                    HttpStatus.NOT_FOUND,
-                    "Vehicle not found for this customer"
-            );
-        }
-
-        if (vehicle.getStatus() != VehicleStatus.ACTIVE) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Vehicle is not active"
-            );
-        }
+        Vehicle vehicle = vehicleService.requireActiveVehicleForWork(request.getVehicleId(), principal.customerId());
+        Customer customer = vehicle.getCustomer();
 
         Appointment appointment = new Appointment();
         appointment.setCustomer(customer);
@@ -281,69 +225,8 @@ public class AppointmentService {
     }
 
     public void createGuestAppointment(GuestAppointmentCreateRequest request) {
-
-        if (request == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Appointment details are required"
-            );
-        }
-
-        String customerName = request.getCustomerName();
-
-        if (customerName == null
-                || customerName.isBlank()
-                || customerName.trim().length() > 150) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Valid customer name is required"
-            );
-        }
-
-        String mobile = request.getCustomerMobile();
-
-        if (mobile == null
-                || !MOBILE_PATTERN.matcher(mobile).matches()) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Invalid customer mobile number"
-            );
-        }
-
-        String vehicleNumber =
-                normalizeVehicleNumber(request.getVehicleNumber());
-
-        LocalDate requestedDate = request.getRequestedDate();
-
-        if (requestedDate == null
-                || requestedDate.isBefore(LocalDate.now())) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Requested date must be today or a future date"
-            );
-        }
-
-        String serviceDescription = request.getServiceDescription();
-
-        if (serviceDescription != null
-                && serviceDescription.length() > 1000) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Service description cannot exceed 1000 characters"
-            );
-        }
-
-        Appointment appointment = new Appointment();
-        appointment.setCustomerName(customerName.trim());
-        appointment.setCustomerMobile(mobile);
-        appointment.setVehicleNumber(vehicleNumber);
-        appointment.setRequestedDate(requestedDate);
-        appointment.setServiceDescription(
-                normalizeOptional(serviceDescription)
-        );
-        appointment.setStatus(AppointmentStatus.PENDING);
-
-        appointmentRepository.save(appointment);
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                "Online appointments require customer authentication");
     }
 
     public AppointmentResponse cancelCustomerAppointment(
@@ -566,29 +449,7 @@ public class AppointmentService {
                 );
             }
 
-            if (customer.getStatus() != CustomerStatus.ACTIVE) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
-                        "Cannot approve appointment for a suspended customer"
-                );
-            }
-
-            if (vehicle.getStatus() != VehicleStatus.ACTIVE) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
-                        "Cannot approve appointment for an inactive vehicle"
-                );
-            }
-
-            if (vehicle.getCustomer() == null
-                    || !customer.getId().equals(
-                    vehicle.getCustomer().getId())) {
-
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
-                        "Vehicle does not belong to the appointment customer"
-                );
-            }
+            vehicleService.requireActiveVehicleForWork(vehicle.getId(), customer.getId());
         }
 
         if (confirmedDate == null || appointmentTime == null) {

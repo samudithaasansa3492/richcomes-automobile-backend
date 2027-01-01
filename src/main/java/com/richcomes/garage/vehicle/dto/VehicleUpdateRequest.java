@@ -1,18 +1,25 @@
-
 package com.richcomes.garage.vehicle.dto;
 
-import jakarta.validation.constraints.Pattern;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
+import java.util.EnumSet;
 
+@JsonIgnoreProperties({"vehicleNumber", "customerId"})
 public class VehicleUpdateRequest {
 
-    @Pattern(
-            regexp = ".*\\S.*",
-            message = "Vehicle type cannot be blank"
-    )
+    public enum Field {
+        VEHICLE_TYPE, BRAND, MODEL, COLOUR, ENGINE_NUMBER, CHASSIS_NUMBER, TAG_NUMBER, DELIVERY_DATE, CURRENT_MILEAGE
+    }
+
+    private final EnumSet<Field> suppliedFields = EnumSet.noneOf(Field.class);
+
+    public boolean has(Field field) {
+        return suppliedFields.contains(field);
+    }
+
     @Size(max = 50, message = "Vehicle type cannot exceed 50 characters")
     private String vehicleType;
 
@@ -47,6 +54,7 @@ public class VehicleUpdateRequest {
     }
 
     public void setVehicleType(String vehicleType) {
+        suppliedFields.add(Field.VEHICLE_TYPE);
         this.vehicleType = vehicleType;
     }
 
@@ -55,6 +63,7 @@ public class VehicleUpdateRequest {
     }
 
     public void setBrand(String brand) {
+        suppliedFields.add(Field.BRAND);
         this.brand = brand;
     }
 
@@ -63,6 +72,7 @@ public class VehicleUpdateRequest {
     }
 
     public void setModel(String model) {
+        suppliedFields.add(Field.MODEL);
         this.model = model;
     }
 
@@ -71,6 +81,7 @@ public class VehicleUpdateRequest {
     }
 
     public void setColour(String colour) {
+        suppliedFields.add(Field.COLOUR);
         this.colour = colour;
     }
 
@@ -79,6 +90,7 @@ public class VehicleUpdateRequest {
     }
 
     public void setEngineNumber(String engineNumber) {
+        suppliedFields.add(Field.ENGINE_NUMBER);
         this.engineNumber = engineNumber;
     }
 
@@ -87,6 +99,7 @@ public class VehicleUpdateRequest {
     }
 
     public void setChassisNumber(String chassisNumber) {
+        suppliedFields.add(Field.CHASSIS_NUMBER);
         this.chassisNumber = chassisNumber;
     }
 
@@ -95,6 +108,7 @@ public class VehicleUpdateRequest {
     }
 
     public void setTagNumber(String tagNumber) {
+        suppliedFields.add(Field.TAG_NUMBER);
         this.tagNumber = tagNumber;
     }
 
@@ -103,6 +117,7 @@ public class VehicleUpdateRequest {
     }
 
     public void setDeliveryDate(LocalDate deliveryDate) {
+        suppliedFields.add(Field.DELIVERY_DATE);
         this.deliveryDate = deliveryDate;
     }
 
@@ -111,6 +126,7 @@ public class VehicleUpdateRequest {
     }
 
     public void setCurrentMileage(Double currentMileage) {
+        suppliedFields.add(Field.CURRENT_MILEAGE);
         this.currentMileage = currentMileage;
     }
 }
