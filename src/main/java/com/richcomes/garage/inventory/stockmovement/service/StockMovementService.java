@@ -42,6 +42,45 @@ public class StockMovementService {
         this.storeStockBalanceRepository = storeStockBalanceRepository;
     }
 
+    // Replay the selected store under its balance lock. Decimal keys compare by value.
+    static final class ContainerBalance {
+        final java.util.TreeMap<BigDecimal,Long> cans = new java.util.TreeMap<>();
+        BigDecimal total = ZERO, sealed = ZERO;
+
+        void apply(StockTransaction tx) {
+            boolean incoming = tx.getTransactionType()==StockTransactionType.STOCK_IN
+                    || tx.getTransactionType()==StockTransactionType.ADJUSTMENT_IN;
+            var delta = incoming ? tx.getQuantity() : tx.getQuantity().negate();
+            total = total.add(delta);
+            var size = tx.getPackSize();
+            var count = tx.getPackCount();
+            if (total.signum()<0) throw inconsistent();
+            if (size!=null || count!=null) {
+                if (size==null || size.signum()<=0 || count==null || count<=0
+                        || size.multiply(BigDecimal.valueOf(count)).compareTo(tx.getQuantity())!=0)
+                    throw inconsistent();
+                long remaining = cans.merge(size,incoming ? count.longValue() : -count.longValue(),Long::sum);
+                if (remaining<0) throw inconsistent();
+                if (remaining==0) cans.remove(size);
+                sealed = sealed.add(delta);
+            }
+            // Loose oil first, then open only as many of the smallest cans as needed.
+            while (sealed.compareTo(total)>0) {
+                var entry = cans.firstEntry();
+                if (entry==null) throw inconsistent();
+                var capacity = entry.getKey();
+                long open = sealed.subtract(total).divide(capacity,0,java.math.RoundingMode.UP)
+                        .min(BigDecimal.valueOf(entry.getValue())).longValueExact();
+                sealed = sealed.subtract(capacity.multiply(BigDecimal.valueOf(open)));
+                if (open==entry.getValue()) cans.remove(capacity);
+                else cans.put(capacity,entry.getValue()-open);
+            }
+        }
+        private ResponseStatusException inconsistent() {
+            return new ResponseStatusException(HttpStatus.CONFLICT,"Check container history");
+        }
+    }
+
     // RECORD A MOVEMENT AGAINST ONE SELECTED STORE.
     // The controller must continue to reject direct STOCK_IN and STOCK_OUT:
     // GRNs and Job Cards have their own trusted workflows.
@@ -156,6 +195,23 @@ public class StockMovementService {
                     "Stock quantity exceeds supported range");
         }
 
+        if (request.getExpectedQuantity()!=null && request.getExpectedQuantity().compareTo(globalBefore)!=0)
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"Stock changed. Refresh before recording.");
+        var size = request.getPackSize();
+        var count = request.getPackCount();
+        if (size!=null || count!=null) {
+            if (!"L".equals(item.getUnit()) || size==null || !isValidQuantity(size) || count==null || count<=0
+                    || size.multiply(BigDecimal.valueOf(count)).compareTo(quantity)!=0)
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid sealed quantity");
+            if (!increase) {
+                var history = transactionRepository.findByStockItemIdAndStoreLocationIdOrderByCreatedAtDesc(item.getId(),storeId);
+                var packs = new ContainerBalance();
+                history.stream().sorted(java.util.Comparator.comparing(StockTransaction::getId)).forEach(packs::apply);
+                if (packs.total.compareTo(storeBefore)!=0 || packs.cans.getOrDefault(size,0L)<count)
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,"Check available sealed cans");
+            }
+        }
+
         // Both updates and the transaction log commit/roll back together.
         balance.setQuantity(storeAfter);
         storeStockBalanceRepository.saveAndFlush(balance);
@@ -167,6 +223,8 @@ public class StockMovementService {
         transaction.setStockItem(item);
         transaction.setTransactionType(type);
         transaction.setQuantity(quantity);
+        transaction.setPackSize(request.getPackSize());
+        transaction.setPackCount(request.getPackCount());
         transaction.setQuantityBefore(globalBefore);
         transaction.setQuantityAfter(globalAfter);
         transaction.setReason(request.getReason());
@@ -300,6 +358,8 @@ public class StockMovementService {
         StockItem item = transaction.getStockItem();
 
         response.setId(transaction.getId());
+        response.setPackSize(transaction.getPackSize());
+        response.setPackCount(transaction.getPackCount());
         response.setStockItemId(item.getId());
         if (transaction.getStoreLocation() != null) {
             StoreLocation store = transaction.getStoreLocation();

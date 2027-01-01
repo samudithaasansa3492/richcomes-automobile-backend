@@ -20,13 +20,16 @@ public class Supplier {
     @Column(name = "contact_person", length = 100)
     private String contactPerson;
 
-    @Column(length = 20)
+    @Column(length = 30)
+    private String fax;
+
+    @Column(length = 30)
     private String phone;
 
     @Column(length = 150)
     private String email;
 
-    @Column(length = 255)
+    @Column(length = 500)
     private String address;
 
     @Column(nullable = false)
@@ -65,6 +68,14 @@ public class Supplier {
 
     public void setContactPerson(String contactPerson) {
         this.contactPerson = contactPerson;
+    }
+
+    public String getFax() {
+        return fax;
+    }
+
+    public void setFax(String fax) {
+        this.fax = fax;
     }
 
     public String getPhone() {

@@ -12,6 +12,17 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 
 public class StockMovementRequest {
+    private BigDecimal packSize;
+    public BigDecimal getPackSize() { return packSize; }
+    public void setPackSize(BigDecimal value) { packSize = value; }
+
+    private Integer packCount;
+    public Integer getPackCount() { return packCount; }
+    public void setPackCount(Integer value) { packCount = value; }
+
+    private BigDecimal expectedQuantity;
+    public BigDecimal getExpectedQuantity() { return expectedQuantity; }
+    public void setExpectedQuantity(BigDecimal value) { expectedQuantity = value; }
 
     @NotNull(message = "Stock item ID is required")
     @Positive(message = "Stock item ID must be positive")

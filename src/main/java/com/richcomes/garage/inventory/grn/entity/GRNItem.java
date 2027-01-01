@@ -103,4 +103,24 @@ public class GRNItem {
     public List<GRNItemAllocation> getAllocations() {
         return allocations;
     }
+
+    private java.math.BigDecimal packSize;
+    public java.math.BigDecimal getPackSize() { return packSize; }
+    public void setPackSize(java.math.BigDecimal value) { this.packSize = value; }
+
+    private Integer packCount;
+    public Integer getPackCount() { return packCount; }
+    public void setPackCount(Integer value) { this.packCount = value; }
+
+    private java.math.BigDecimal inputCost;
+    public java.math.BigDecimal getInputCost() { return inputCost; }
+    public void setInputCost(java.math.BigDecimal value) { this.inputCost = value; }
+
+    private java.math.BigDecimal previousCost;
+    public java.math.BigDecimal getPreviousCost() { return previousCost; }
+    public void setPreviousCost(java.math.BigDecimal value) { this.previousCost = value; }
+
+    private String receiptUnit;
+    public String getReceiptUnit() { return receiptUnit; }
+    public void setReceiptUnit(String value) { this.receiptUnit = value; }
 }

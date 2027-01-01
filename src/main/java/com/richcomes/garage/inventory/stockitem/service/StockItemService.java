@@ -20,6 +20,9 @@ import java.util.Locale;
 @Service
 public class StockItemService {
 
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
     private final StockItemRepository itemRepository;
     private final StockCategoryRepository categoryRepository;
 
@@ -174,7 +177,8 @@ public class StockItemService {
 
         validateRequest(request);
 
-        StockItem item = findItem(id);
+        StockItem item = itemRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Stock item not found"));
 
         String itemCode = request.getItemCode().trim();
         String barcode = normalizeBarcode(request.getBarcode());
@@ -312,7 +316,7 @@ public class StockItemService {
             );
         }
 
-        if (!isValidMoney(request.getUnitCost())
+        if ((request.getUnitCost() != null && !isValidMoney(request.getUnitCost()))
                 || !isValidMoney(request.getSellingPrice())) {
 
             throw new ResponseStatusException(
@@ -448,7 +452,28 @@ public class StockItemService {
         item.setUnit(request.getUnit());
 
         item.setReorderLevel(request.getReorderLevel());
-        item.setUnitCost(request.getUnitCost());
+        // New catalogue entries start at zero cost. Omitted cost preserves receipt pricing.
+        if (request.getUnitCost() != null) item.setUnitCost(request.getUnitCost());
+        if (request.getBinLocation() != null) item.setBinLocation(request.getBinLocation().trim());
+        if (request.getVehicleType() != null) item.setVehicleType(request.getVehicleType().trim());
+        if (request.getVehicleModels() != null) {
+            item.getVehicleModels().clear();
+            request.getVehicleModels().stream().map(String::trim).forEach(item.getVehicleModels()::add);
+        }
+        if (request.getSupplierIds() != null) {
+            var added = new java.util.HashSet<>(request.getSupplierIds());
+            added.removeAll(item.getSupplierIds());
+            if (!added.isEmpty()) {
+                long count = entityManager.createQuery(
+                        "select count(s) from Supplier s where s.active = true and s.id in :ids", Long.class)
+                        .setParameter("ids", added).getSingleResult();
+                if (count != added.size()) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Select active suppliers");
+                }
+            }
+            item.getSupplierIds().clear();
+            item.getSupplierIds().addAll(request.getSupplierIds());
+        }
         item.setSellingPrice(request.getSellingPrice());
     }
 
@@ -481,6 +506,10 @@ public class StockItemService {
         StockItemResponse response = new StockItemResponse();
 
         response.setId(item.getId());
+        response.setBinLocation(item.getBinLocation());
+        response.setVehicleType(item.getVehicleType());
+        response.setVehicleModels(new java.util.TreeSet<>(item.getVehicleModels()));
+        response.setSupplierIds(new java.util.TreeSet<>(item.getSupplierIds()));
         response.setItemCode(item.getItemCode());
         response.setItemName(item.getItemName());
         response.setBarcode(item.getBarcode());

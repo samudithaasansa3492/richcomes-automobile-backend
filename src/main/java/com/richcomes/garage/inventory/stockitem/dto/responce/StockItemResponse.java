@@ -122,6 +122,8 @@ public class StockItemResponse {
         this.reorderLevel = reorderLevel;
     }
 
+    // Purchase costs are returned by the ticket-protected GRN endpoint.
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public BigDecimal getUnitCost() {
         return unitCost;
     }
@@ -153,4 +155,24 @@ public class StockItemResponse {
     public void setLowStock(boolean lowStock) {
         this.lowStock = lowStock;
     }
+
+    private String binLocation;
+
+    public String getBinLocation() { return binLocation; }
+    public void setBinLocation(String value) { this.binLocation = value; }
+
+    private String vehicleType;
+
+    public String getVehicleType() { return vehicleType; }
+    public void setVehicleType(String value) { this.vehicleType = value; }
+
+    private java.util.Set<Long> supplierIds;
+
+    public java.util.Set<Long> getSupplierIds() { return supplierIds; }
+    public void setSupplierIds(java.util.Set<Long> value) { this.supplierIds = value; }
+
+    private java.util.Set<String> vehicleModels;
+
+    public java.util.Set<String> getVehicleModels() { return vehicleModels; }
+    public void setVehicleModels(java.util.Set<String> value) { this.vehicleModels = value; }
 }

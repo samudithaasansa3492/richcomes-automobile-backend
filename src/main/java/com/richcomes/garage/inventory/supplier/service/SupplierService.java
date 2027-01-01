@@ -29,6 +29,9 @@ public class SupplierService {
         String name = request.getSupplierName().trim();
         String tin = normalizeTin(request.getTinNumber());
 
+        if (repository.existsBySupplierNameIgnoreCase(name)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Supplier name already exists");
+        }
         if (tin != null && repository.existsByTinNumber(tin)) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
@@ -40,6 +43,7 @@ public class SupplierService {
         supplier.setSupplierName(name);
         supplier.setTinNumber(tin);
         supplier.setContactPerson(request.getContactPerson());
+        supplier.setFax(request.getFax());
         supplier.setPhone(request.getPhone());
         supplier.setEmail(request.getEmail());
         supplier.setAddress(request.getAddress());
@@ -72,6 +76,9 @@ public class SupplierService {
         String name = request.getSupplierName().trim();
         String tin = normalizeTin(request.getTinNumber());
 
+        if (repository.existsBySupplierNameIgnoreCaseAndIdNot(name, id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Supplier name already exists");
+        }
         if (tin != null) {
             repository.findByTinNumber(tin)
                     .ifPresent(existing -> {
@@ -87,6 +94,7 @@ public class SupplierService {
         supplier.setSupplierName(name);
         supplier.setTinNumber(tin);
         supplier.setContactPerson(request.getContactPerson());
+        supplier.setFax(request.getFax());
         supplier.setPhone(request.getPhone());
         supplier.setEmail(request.getEmail());
         supplier.setAddress(request.getAddress());
@@ -149,7 +157,8 @@ public class SupplierService {
                 supplier.getPhone(),
                 supplier.getEmail(),
                 supplier.getAddress(),
-                supplier.isActive()
+                supplier.isActive(),
+                supplier.getFax()
         );
     }
 }

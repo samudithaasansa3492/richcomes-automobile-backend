@@ -79,10 +79,32 @@ public class GRNService {
             throw badRequest("GRN notes cannot exceed 500 characters");
         }
 
-        GRN grn = new GRN();
+        String invoice = request.getInvoiceNumber();
+        var date = request.getPurchaseDate();
+        // Keep older allocation clients working when both new header fields are absent.
+        boolean legacy = invoice == null && date == null && request.getDraftId() == null;
+        if (!legacy && (invoice == null || invoice.isBlank() || invoice.trim().length() > 100
+                || date == null || date.isAfter(localDate()))) throw badRequest("Invalid purchase date or invoice");
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        GRN grn;
+        if (request.getDraftId() != null) {
+            if (auth == null || auth.getAuthorities().stream().noneMatch(
+                    a -> "inventory:update".equals(a.getAuthority())))
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            grn = grnRepository.findByIdForUpdate(request.getDraftId()).orElseThrow(() -> notFound("Draft missing"));
+            if (grn.getStatus() != GRNStatus.DRAFT) throw conflict("Draft no longer editable");
+            grn.getItems().clear();
+            grnRepository.flush();
+        } else {
+            grn = new GRN();
+            grn.setRecordedBy(auth != null && auth.getPrincipal() instanceof
+                    com.richcomes.garage.auth.security.AccountPrincipal principal ? principal.username() : null);
+        }
+        grn.setInvoiceNumber(legacy ? null : invoice.trim());
+        grn.setPurchaseDate(date);
         grn.setSupplier(supplier);
         grn.setNotes(request.getNotes());
-        grn.setGrnNumber("GRN-" + UUID.randomUUID().toString()
+        if (grn.getId() == null) grn.setGrnNumber("GRN-" + UUID.randomUUID().toString()
                 .replace("-", "").substring(0, 16).toUpperCase());
 
         Set<Long> itemIds = new HashSet<>();
@@ -106,10 +128,26 @@ public class GRNService {
             GRNItem grnItem = new GRNItem();
             grnItem.setStockItem(stockItem);
             grnItem.setReceivedQuantity(itemRequest.getReceivedQuantity());
-            grnItem.setUnitCost(itemRequest.getUnitCost());
+            var cost = itemRequest.getUnitCost();
+            if (cost.signum() <= 0) throw badRequest("Positive cost required");
+            grnItem.setInputCost(cost);
+            grnItem.setReceiptUnit(stockItem.getUnit());
+            var size = itemRequest.getPackSize();
+            var count = itemRequest.getPackCount();
+            if (size != null || count != null) {
+                if (!"L".equals(stockItem.getUnit()) || !isValidQuantity(size) || count == null || count <= 0
+                        || size.multiply(BigDecimal.valueOf(count)).compareTo(itemRequest.getReceivedQuantity()) != 0)
+                    throw badRequest("Invalid can quantity");
+                grnItem.setPackSize(size);
+                grnItem.setPackCount(count);
+                cost = cost.divide(size, 2, java.math.RoundingMode.HALF_UP);
+            }
+            if (!isValidUnitCost(cost) || cost.signum() <= 0) throw badRequest("Invalid base cost");
+            grnItem.setUnitCost(cost);
 
             // Require a complete, explicit store split for every received item.
             List<GRNStoreAllocationRequest> requests = itemRequest.getAllocations();
+            if (size != null && requests != null && requests.size()!=1) throw badRequest("Use one store for sealed cans");
             if (requests == null || requests.isEmpty()) {
                 throw badRequest("Every GRN item needs at least one store allocation");
             }
@@ -189,8 +227,14 @@ public class GRNService {
         if (grn.getStatus() != GRNStatus.DRAFT) {
             throw conflict("Only DRAFT GRNs can be confirmed");
         }
-        if (grn.getItems().isEmpty()) {
+        if (grn.getItems() == null || grn.getItems().isEmpty()) {
             throw badRequest("Cannot confirm an empty GRN");
+        }
+        if (grn.getSupplier() == null) {
+            throw badRequest("Supplier is required to confirm a GRN");
+        }
+        if (!grn.getSupplier().isActive()) {
+            throw conflict("Supplier is inactive");
         }
 
         // Lock stock items in ascending order; use the same ordering for all GRNs.
@@ -205,6 +249,10 @@ public class GRNService {
             if (!stockItem.isActive()) {
                 throw badRequest("Cannot receive inactive stock item");
             }
+            if (grnItem.getReceiptUnit()!=null && !grnItem.getReceiptUnit().equals(stockItem.getUnit()))
+                throw conflict("Unit changed since draft");
+            grnItem.setPreviousCost(stockItem.getUnitCost());
+            stockItem.setUnitCost(grnItem.getUnitCost());
             BigDecimal received = grnItem.getReceivedQuantity();
             validateQuantityForUnit(stockItem, received);
 
@@ -280,11 +328,14 @@ public class GRNService {
                 BigDecimal nextGlobal = runningGlobal.add(allocation.getAllocatedQuantity());
                 StockTransaction transaction = new StockTransaction();
                 transaction.setStockItem(stockItem);
+                transaction.setPackSize(grnItem.getPackSize());
+                transaction.setPackCount(grnItem.getPackCount());
                 transaction.setStoreLocation(store);
                 transaction.setTransactionType(StockTransactionType.STOCK_IN);
                 transaction.setQuantity(allocation.getAllocatedQuantity());
                 transaction.setQuantityBefore(runningGlobal);
                 transaction.setQuantityAfter(nextGlobal);
+                transaction.setPerformedBy(actor());
                 transaction.setReferenceType("GRN");
                 transaction.setReferenceId(grn.getId());
                 transaction.setReason("Stock received via " + grn.getGrnNumber());
@@ -299,6 +350,8 @@ public class GRNService {
 
             // Maintain the legacy aggregate while other modules still read it.
             stockItem.setCurrentQuantity(after);
+            // Keep existing catalogue links, including on receipt reversal. Set.add is idempotent.
+            stockItem.getSupplierIds().add(grn.getSupplier().getId());
             stockItemRepository.save(stockItem);
         }
 
@@ -359,6 +412,12 @@ public class GRNService {
     private GRNResponse mapToResponse(GRN grn) {
         GRNResponse response = new GRNResponse();
         response.setId(grn.getId());
+        response.setInvoiceNumber(grn.getInvoiceNumber());
+        response.setPurchaseDate(grn.getPurchaseDate());
+        response.setRecordedBy(grn.getRecordedBy());
+        response.setReversalReason(grn.getReversalReason());
+        response.setReversalDate(grn.getReversalDate());
+        response.setReversedBy(grn.getReversedBy());
         response.setGrnNumber(grn.getGrnNumber());
         response.setSupplierId(grn.getSupplier().getId());
         response.setStatus(grn.getStatus());
@@ -384,7 +443,15 @@ public class GRNService {
         response.setItemName(item.getStockItem().getItemName());
         response.setReceivedQuantity(item.getReceivedQuantity());
         response.setUnitCost(item.getUnitCost());
-        response.setLineTotal(item.getUnitCost().multiply(item.getReceivedQuantity()));
+        response.setUnit(item.getReceiptUnit()==null ? item.getStockItem().getUnit() : item.getReceiptUnit());
+        if (item.getStockItem().getCategory()!=null)
+            response.setCategoryName(item.getStockItem().getCategory().getName());
+        response.setPackSize(item.getPackSize());
+        response.setPackCount(item.getPackCount());
+        BigDecimal input = item.getInputCost() == null ? item.getUnitCost() : item.getInputCost();
+        response.setInputCost(input);
+        BigDecimal units = item.getPackCount()==null ? item.getReceivedQuantity() : BigDecimal.valueOf(item.getPackCount());
+        response.setLineTotal(input.multiply(units).setScale(2,java.math.RoundingMode.HALF_UP));
         response.setAllocations(item.getAllocations().stream()
                 .sorted(Comparator.comparing(a -> a.getStoreLocation().getId()))
                 .map(a -> new GRNItemResponse.StoreAllocationResponse(
@@ -406,5 +473,65 @@ public class GRNService {
 
     private ResponseStatusException conflict(String message) {
         return new ResponseStatusException(HttpStatus.CONFLICT, message);
+    }
+
+    private java.time.LocalDate localDate() {
+        return java.time.LocalDate.now(java.time.ZoneId.of("Asia/Colombo"));
+    }
+
+    private Long actor() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getPrincipal() instanceof com.richcomes.garage.auth.security.AccountPrincipal p
+                ? p.accountId() : null;
+    }
+
+    @Transactional
+    public GRNResponse reverseReceipt(Long id, String reason) {
+        if (reason == null || reason.isBlank() || reason.length() > 400) throw badRequest("Reason required");
+        GRN grn = grnRepository.findByIdForUpdate(id).orElseThrow(() -> notFound("GRN missing"));
+        if (grn.getStatus()!=GRNStatus.CONFIRMED || grn.getItems().isEmpty()) throw conflict("Not reversible");
+        for (GRNItem line : grn.getItems().stream()
+                .sorted(Comparator.comparing(l -> l.getStockItem().getId())).toList()) {
+            Long itemId = line.getStockItem().getId();
+            var item = stockItemRepository.findByIdForUpdate(itemId).orElseThrow();
+            var last = transactionRepository.findFirstByStockItemIdOrderByIdDesc(itemId)
+                    .orElseThrow(() -> conflict("Missing receipt movement"));
+            if (line.getPreviousCost()==null || line.getAllocations().size()!=1
+                    || !"GRN".equals(last.getReferenceType()) || !id.equals(last.getReferenceId())
+                    || last.getTransactionType()!=StockTransactionType.STOCK_IN
+                    || last.getQuantity().compareTo(line.getReceivedQuantity())!=0
+                    || last.getQuantityAfter().compareTo(item.getCurrentQuantity())!=0
+                    || !item.getUnit().equals(line.getReceiptUnit())) throw conflict("Later movement or incompatible receipt");
+            var store = line.getAllocations().get(0).getStoreLocation();
+            if (last.getStoreLocation()==null || !store.getId().equals(last.getStoreLocation().getId()))
+                throw conflict("Store mismatch");
+            var balance = storeStockBalanceRepository.findForUpdate(store.getId(),itemId)
+                    .orElseThrow(() -> conflict("Missing store balance"));
+            var qty = line.getReceivedQuantity();
+            var before = item.getCurrentQuantity();
+            if (balance.getQuantity().compareTo(qty)<0 || before.compareTo(qty)<0) throw conflict("Insufficient stock");
+            balance.setQuantity(balance.getQuantity().subtract(qty));
+            item.setCurrentQuantity(before.subtract(qty));
+            item.setUnitCost(line.getPreviousCost());
+            var tx = new StockTransaction();
+            tx.setStockItem(item);
+            tx.setPackSize(line.getPackSize());
+            tx.setPackCount(line.getPackCount());
+            tx.setStoreLocation(store);
+            tx.setTransactionType(StockTransactionType.STOCK_OUT);
+            tx.setQuantity(qty);
+            tx.setQuantityBefore(before);
+            tx.setQuantityAfter(item.getCurrentQuantity());
+            tx.setReferenceType("GRN_REVERSAL");
+            tx.setReferenceId(id);
+            tx.setReason(reason.trim());
+            tx.setPerformedBy(actor());
+            transactionRepository.save(tx);
+        }
+        grn.setStatus(GRNStatus.CANCELLED);
+        grn.setReversalDate(localDate());
+        grn.setReversalReason(reason.trim());
+        grn.setReversedBy(actor());
+        return mapToResponse(grnRepository.saveAndFlush(grn));
     }
 }

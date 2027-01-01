@@ -17,14 +17,17 @@ public class SupplierRequest {
     @Size(max = 100)
     private String contactPerson;
 
-    @Size(max = 20)
+    @Size(max = 30)
+    private String fax;
+
+    @Size(max = 30)
     private String phone;
 
     @Email(message = "Invalid email address")
     @Size(max = 150)
     private String email;
 
-    @Size(max = 255)
+    @Size(max = 500)
     private String address;
 
     public SupplierRequest() {
@@ -52,6 +55,14 @@ public class SupplierRequest {
 
     public void setContactPerson(String contactPerson) {
         this.contactPerson = contactPerson;
+    }
+
+    public String getFax() {
+        return fax;
+    }
+
+    public void setFax(String fax) {
+        this.fax = fax;
     }
 
     public String getPhone() {

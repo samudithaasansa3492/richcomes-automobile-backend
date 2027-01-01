@@ -49,7 +49,6 @@ public class StockItemRequest {
     )
     private BigDecimal reorderLevel;
 
-    @NotNull(message = "Unit cost is required")
     @DecimalMin(value = "0.00")
     @Digits(integer = 10, fraction = 2)
     private BigDecimal unitCost;
@@ -141,4 +140,28 @@ public class StockItemRequest {
     public void setSellingPrice(BigDecimal sellingPrice) {
         this.sellingPrice = sellingPrice;
     }
+
+    @Size(max = 100)
+    private String binLocation;
+
+    public String getBinLocation() { return binLocation; }
+    public void setBinLocation(String value) { this.binLocation = value; }
+
+    @Size(max = 60)
+    private String vehicleType;
+
+    public String getVehicleType() { return vehicleType; }
+    public void setVehicleType(String value) { this.vehicleType = value; }
+
+    @Size(max = 500)
+    private java.util.Set<@NotNull @Positive Long> supplierIds;
+
+    public java.util.Set<Long> getSupplierIds() { return supplierIds; }
+    public void setSupplierIds(java.util.Set<Long> value) { this.supplierIds = value; }
+
+    @Size(max = 500)
+    private java.util.Set<@NotBlank @Size(max = 150) String> vehicleModels;
+
+    public java.util.Set<String> getVehicleModels() { return vehicleModels; }
+    public void setVehicleModels(java.util.Set<String> value) { this.vehicleModels = value; }
 }

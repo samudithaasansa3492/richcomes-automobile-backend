@@ -46,4 +46,16 @@ public class GRNRequest {
     public void setItems(List<GRNItemRequest> items) {
         this.items = items;
     }
+
+    private String invoiceNumber;
+    public String getInvoiceNumber() { return invoiceNumber; }
+    public void setInvoiceNumber(String value) { this.invoiceNumber = value; }
+
+    private java.time.LocalDate purchaseDate;
+    public java.time.LocalDate getPurchaseDate() { return purchaseDate; }
+    public void setPurchaseDate(java.time.LocalDate value) { this.purchaseDate = value; }
+
+    private Long draftId;
+    public Long getDraftId() { return draftId; }
+    public void setDraftId(Long value) { this.draftId = value; }
 }
