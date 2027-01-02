@@ -339,11 +339,9 @@ class CashierPermissionPostgresIT {
         var actor = AccountPrincipal.from(accounts.findOneById(owner.id()).orElseThrow());
         var fixture = tx.execute(status -> {
             var customer = new com.richcomes.garage.customer.entity.Customer();
-            customer.setCustomerType(com.richcomes.garage.customer.enums.CustomerType.COMPANY);
             customer.setName("Synthetic Contact Test");
             customer.setAddress("Synthetic address");
             customer.setMobile("0700000000");
-            customer.setCity("Synthetic city");
             customer.setEmail("old@example.invalid");
             customers.saveAndFlush(customer);
             var account = UserAccount.customer(customer, uniqueUsername("contact"), "synthetic-placeholder",

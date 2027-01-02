@@ -2,7 +2,6 @@
 package com.richcomes.garage.customer.entity;
 
 import com.richcomes.garage.customer.enums.CustomerStatus;
-import com.richcomes.garage.customer.enums.CustomerType;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -14,6 +13,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Email;
@@ -25,6 +25,7 @@ import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 @Entity
 @Table(name = "customers")
@@ -33,11 +34,6 @@ public class Customer {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-
-    @NotNull(message = "Customer type is required")
-    @Enumerated(EnumType.STRING)
-    @Column(name = "customer_type", nullable = false, length = 20)
-    private CustomerType customerType;
 
     @NotBlank(message = "Customer name is required")
     @Size(max = 150, message = "Name cannot exceed 150 characters")
@@ -85,11 +81,6 @@ public class Customer {
     @Size(max = 120, message = "Email cannot exceed 120 characters")
     @Column(name = "email", length = 120)
     private String email;
-
-    @NotBlank(message = "City is required")
-    @Size(max = 100, message = "City cannot exceed 100 characters")
-    @Column(name = "city", nullable = false, length = 100)
-    private String city;
 
     @Size(max = 50, message = "VAT number cannot exceed 50 characters")
     @Column(name = "vat_number", length = 50)
@@ -152,12 +143,9 @@ public class Customer {
         return id;
     }
 
-    public CustomerType getCustomerType() {
-        return customerType;
-    }
-
-    public void setCustomerType(CustomerType customerType) {
-        this.customerType = customerType;
+    @Transient
+    public String getCustomerCode() {
+        return id == null ? null : String.format(Locale.ROOT, "CUS-%03d", id);
     }
 
     public String getName() {
@@ -206,14 +194,6 @@ public class Customer {
 
     public void setEmail(String email) {
         this.email = email;
-    }
-
-    public String getCity() {
-        return city;
-    }
-
-    public void setCity(String city) {
-        this.city = city;
     }
 
     public String getVatNumber() {

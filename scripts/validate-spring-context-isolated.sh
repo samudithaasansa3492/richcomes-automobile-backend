@@ -60,5 +60,5 @@ env -i HOME="$HOME" PATH="$JAVA_HOME/bin:$PATH" JAVA_HOME="$JAVA_HOME" \
   JWT_PUBLIC_KEY_LOCATION=classpath:/test-keys/public_key.pem \
   JWT_PRIVATE_KEY_LOCATION=classpath:/test-keys/private_key.pem \
   RICHCOMES_LOCAL_PG_TESTS=YES \
-  ./mvnw -B -Dtest=GarageApplicationTests,ServiceCategoryControllerTest,CashierPermissionPostgresIT test
+  ./mvnw -B -Dtest=GarageApplicationTests,ServiceCategoryControllerTest,CashierPermissionPostgresIT,CustomerPostgresIT test
 printf 'PASS: Spring integration tests on disposable localhost PostgreSQL.\n'

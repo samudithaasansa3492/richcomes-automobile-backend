@@ -8,14 +8,24 @@ import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
+import java.util.Locale;
 
 public class CustomerUpdateRequest {
 
     @Size(max = 150, message = "Name cannot exceed 150 characters")
     private String name;
+    private boolean nameProvided;
 
     @Size(max = 255, message = "Address cannot exceed 255 characters")
     private String address;
+    private boolean addressProvided;
+
+    @Pattern(
+            regexp = "^(?:$|\\d{9}[VvXx]|\\d{12})$",
+            message = "Invalid Sri Lankan NIC format"
+    )
+    private String nic;
+    private boolean nicProvided;
 
     @Size(
             min = 10,
@@ -27,6 +37,7 @@ public class CustomerUpdateRequest {
             message = "Enter a valid Sri Lankan mobile number (07XXXXXXXX)"
     )
     private String mobile;
+    private boolean mobileProvided;
 
     @Size(
             max = 10,
@@ -37,16 +48,16 @@ public class CustomerUpdateRequest {
             message = "Enter a valid 10-digit Sri Lankan mobile or landline number"
     )
     private String officeNumber;
+    private boolean officeNumberProvided;
 
     @Email(message = "Invalid email format")
     @Size(max = 120, message = "Email cannot exceed 120 characters")
     private String email;
-
-    @Size(max = 100, message = "City cannot exceed 100 characters")
-    private String city;
+    private boolean emailProvided;
 
     @Size(max = 50, message = "VAT number cannot exceed 50 characters")
     private String vatNumber;
+    private boolean vatNumberProvided;
 
     @PositiveOrZero(message = "Credit limit cannot be negative")
     @Digits(
@@ -55,6 +66,7 @@ public class CustomerUpdateRequest {
             message = "Credit limit must have at most 10 integer digits and 2 decimal places"
     )
     private BigDecimal creditLimit;
+    private boolean creditLimitProvided;
 
     public CustomerUpdateRequest() {
     }
@@ -64,7 +76,12 @@ public class CustomerUpdateRequest {
     }
 
     public void setName(String name) {
+        nameProvided = true;
         this.name = name;
+    }
+
+    public boolean nameProvided() {
+        return nameProvided;
     }
 
     public String getAddress() {
@@ -72,7 +89,28 @@ public class CustomerUpdateRequest {
     }
 
     public void setAddress(String address) {
+        addressProvided = true;
         this.address = address;
+    }
+
+    public boolean addressProvided() {
+        return addressProvided;
+    }
+
+    public String getNic() {
+        return nic;
+    }
+
+    public void setNic(String nic) {
+        nicProvided = true;
+        nic = nic == null ? null : nic.trim();
+        this.nic = nic == null || nic.isBlank()
+                ? null
+                : nic.toUpperCase(Locale.ROOT);
+    }
+
+    public boolean nicProvided() {
+        return nicProvided;
     }
 
     public String getMobile() {
@@ -80,7 +118,12 @@ public class CustomerUpdateRequest {
     }
 
     public void setMobile(String mobile) {
-        this.mobile = mobile;
+        mobileProvided = true;
+        this.mobile = mobile == null ? null : mobile.trim();
+    }
+
+    public boolean mobileProvided() {
+        return mobileProvided;
     }
 
     public String getOfficeNumber() {
@@ -88,7 +131,14 @@ public class CustomerUpdateRequest {
     }
 
     public void setOfficeNumber(String officeNumber) {
-        this.officeNumber = officeNumber;
+        officeNumberProvided = true;
+        this.officeNumber = officeNumber == null
+                ? null
+                : officeNumber.trim();
+    }
+
+    public boolean officeNumberProvided() {
+        return officeNumberProvided;
     }
 
     public String getEmail() {
@@ -96,15 +146,17 @@ public class CustomerUpdateRequest {
     }
 
     public void setEmail(String email) {
-        this.email = email;
+        emailProvided = true;
+        String normalized = email == null
+                ? null
+                : email.trim();
+        this.email = normalized == null || normalized.isBlank()
+                ? null
+                : normalized.toLowerCase(Locale.ROOT);
     }
 
-    public String getCity() {
-        return city;
-    }
-
-    public void setCity(String city) {
-        this.city = city;
+    public boolean emailProvided() {
+        return emailProvided;
     }
 
     public String getVatNumber() {
@@ -112,7 +164,14 @@ public class CustomerUpdateRequest {
     }
 
     public void setVatNumber(String vatNumber) {
-        this.vatNumber = vatNumber;
+        vatNumberProvided = true;
+        this.vatNumber = vatNumber == null
+                ? null
+                : vatNumber.trim();
+    }
+
+    public boolean vatNumberProvided() {
+        return vatNumberProvided;
     }
 
     public BigDecimal getCreditLimit() {
@@ -120,6 +179,11 @@ public class CustomerUpdateRequest {
     }
 
     public void setCreditLimit(BigDecimal creditLimit) {
+        creditLimitProvided = true;
         this.creditLimit = creditLimit;
+    }
+
+    public boolean creditLimitProvided() {
+        return creditLimitProvided;
     }
 }

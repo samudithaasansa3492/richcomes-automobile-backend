@@ -30,6 +30,6 @@ public class CustomerMeController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found"));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new CustomerProfileResponse(customer.getId(), customer.getName(),
-                        customer.getEmail(), customer.getMobile(), customer.getCity()));
+                        customer.getEmail(), customer.getMobile()));
     }
 }

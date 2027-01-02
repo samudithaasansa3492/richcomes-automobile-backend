@@ -4,11 +4,13 @@ import com.richcomes.garage.customer.dto.CustomerCreateRequest;
 import com.richcomes.garage.customer.dto.CustomerResponse;
 import com.richcomes.garage.customer.dto.CustomerUpdateRequest;
 import com.richcomes.garage.customer.service.CustomerService;
-
+import com.richcomes.garage.auth.security.AccountPrincipal;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.data.domain.Page;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -70,31 +72,53 @@ public class CustomerController {
         );
     }
 
+    @GetMapping(value = "/search", params = {"query", "!name"})
+    public ResponseEntity<List<CustomerResponse>> searchCustomers(
+            @RequestParam String query) {
+
+        return ResponseEntity.ok(customerService.searchCustomers(query));
+    }
+
+    @GetMapping("/search/page")
+    public ResponseEntity<Page<CustomerResponse>> searchCustomerPage(
+            @RequestParam(required = false) String query,
+            @RequestParam(defaultValue = "ALL") String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "25") int size) {
+
+        return ResponseEntity.ok(
+                customerService.searchCustomers(query, status, page, size)
+        );
+    }
+
     @PutMapping("/{id}")
     public ResponseEntity<CustomerResponse> updateCustomer(
             @PathVariable Long id,
-            @Valid @RequestBody CustomerUpdateRequest request) {
+            @Valid @RequestBody CustomerUpdateRequest request,
+            @AuthenticationPrincipal AccountPrincipal actor) {
 
         return ResponseEntity.ok(
-                customerService.updateCustomer(id, request)
+                customerService.updateCustomer(id, request, actor)
         );
     }
 
     @PatchMapping("/{id}/suspend")
     public ResponseEntity<CustomerResponse> suspendCustomer(
-            @PathVariable Long id) {
+            @PathVariable Long id,
+            @AuthenticationPrincipal AccountPrincipal actor) {
 
         return ResponseEntity.ok(
-                customerService.suspendCustomer(id)
+                customerService.suspendCustomer(id, actor)
         );
     }
 
     @PatchMapping("/{id}/activate")
     public ResponseEntity<CustomerResponse> activateCustomer(
-            @PathVariable Long id) {
+            @PathVariable Long id,
+            @AuthenticationPrincipal AccountPrincipal actor) {
 
         return ResponseEntity.ok(
-                customerService.activateCustomer(id)
+                customerService.activateCustomer(id, actor)
         );
     }
 }

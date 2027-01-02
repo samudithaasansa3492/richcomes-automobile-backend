@@ -20,6 +20,8 @@ The [fixture builder](../scripts/create-synthetic-garage-fixture.sh) initializes
 
 The same SQL seeds the `OWNER`, `CASHIER`, `ADMIN`, and `CUSTOMER` roles, permission definitions (including `vehicle:read` and `report:read`), and role-to-permission mappings. Keep the seed mappings intact so the tests can verify both default access and delegated grants. The archive starts without user accounts or customer records. The tests create their own synthetic employees, customers, accounts, and access grants. Keep production credentials, real customer records, and private database backups out of this workflow.
 
+Before export, the builder runs [Customer fixture SQL](../scripts/prepare-synthetic-customer-fixture.sql) in a single transaction with an explicit fixture session setting. It drops the historical `customer_type` and `city` columns on the empty test table and replaces the type-dependent NIC check with a nullable NIC format check. The Customer API tests can then insert a record with only name, mobile, and address. Rebuild archives made before this step. This SQL is for the disposable fixture only.
+
 The builder exports schema and data using `pg_dump --format=custom --schema=garage --no-owner --no-acl` and removes the temporary cluster. The resulting `.dump` is ignored by Git. To rebuild it, use a new filename or remove your previous synthetic export. Keep `pg_dump` and `pg_restore` on the same major version for the export and validation.
 
 ### Run the checks
@@ -28,6 +30,6 @@ The builder exports schema and data using `pg_dump --format=custom --schema=gara
 bash scripts/validate-spring-context-isolated.sh /path/to/synthetic-garage.dump
 ```
 
-The optional second argument sets the local PostgreSQL port (default `15432`). The runner creates a fresh cluster and the `garage` schema before restoring objects into `richcomes_context`. It applies [restricted runtime grants](../scripts/setup-isolated-runtime-role.sql), verifies permitted and denied SQL operations in a rolled-back transaction, and runs all nine tests in `GarageApplicationTests`, `ServiceCategoryControllerTest`, and `CashierPermissionPostgresIT`. The tests use the `isolated-pg` profile, a `richcomes_runtime` login on `127.0.0.1`, generated credentials, and the repository's test JWT keys. Never forward the loopback port to a shared database.
+The optional second argument sets the local PostgreSQL port (default `15432`). The runner creates a fresh cluster and the `garage` schema before restoring objects into `richcomes_context`. It applies [restricted runtime grants](../scripts/setup-isolated-runtime-role.sql), verifies permitted and denied SQL operations in a rolled-back transaction, and runs `GarageApplicationTests`, `ServiceCategoryControllerTest`, `CashierPermissionPostgresIT`, and `CustomerPostgresIT`. The tests use the `isolated-pg` profile, a `richcomes_runtime` login on `127.0.0.1`, generated credentials, and the repository's test JWT keys. Never forward the loopback port to a shared database.
 
 Use `./mvnw clean verify` (Windows `.\mvnw.cmd clean verify`) for manual Java 21 compilation, unit and H2 tests, and packaging. The standard Maven run skips the opt-in PostgreSQL tests. For backup and incident recovery, use the [database backup and restore guidance](database-backup-restore.md).
