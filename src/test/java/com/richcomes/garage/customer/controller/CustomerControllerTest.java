@@ -1,8 +1,10 @@
 package com.richcomes.garage.customer.controller;
 
+import com.richcomes.garage.auth.security.AccountPrincipal;
 import com.richcomes.garage.customer.dto.CustomerResponse;
 import com.richcomes.garage.customer.enums.CustomerStatus;
 import com.richcomes.garage.customer.service.CustomerService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -14,9 +16,14 @@ import org.springframework.context.annotation.FilterType;
 import com.richcomes.garage.auth.config.SecurityConfig;
 import com.richcomes.garage.auth.security.AccountJwtAuthenticationConverter;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -190,25 +197,81 @@ class CustomerControllerTest {
     }
 
     @Test
+    void paginatedCustomerSearchReturnsPageMetadata() throws Exception {
+        PageImpl<CustomerResponse> page =
+                new PageImpl<>(List.of(customer(1L, CustomerStatus.ACTIVE)));
+        when(customerService.searchCustomers("Alex", "ACTIVE", 0, 25))
+                .thenReturn(page);
+
+        mockMvc.perform(get("/api/v1/customers/search/page")
+                        .param("query", "Alex")
+                        .param("status", "ACTIVE")
+                        .param("page", "0")
+                        .param("size", "25"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].customerCode").value("CUS-001"))
+                .andExpect(jsonPath("$.pageable").exists())
+                .andExpect(jsonPath("$.totalElements").value(1));
+    }
+
+    @Test
+    void updateCustomerAcceptsNicAndOptionalNullClearing() throws Exception {
+        when(customerService.updateCustomer(
+                org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()))
+                .thenReturn(customer(1L, CustomerStatus.ACTIVE));
+
+        mockMvc.perform(put("/api/v1/customers/1")
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "nic": null,
+                                  "officeNumber": null,
+                                  "email": null,
+                                  "vatNumber": null,
+                                  "creditLimit": null
+                                }
+                                """))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void suspendCustomerReturnsSuspendedCustomer() throws Exception {
-        when(customerService.suspendCustomer(1L))
+        AccountPrincipal actor = authenticateOwner();
+        when(customerService.suspendCustomer(1L, actor))
                 .thenReturn(customer(1L, CustomerStatus.SUSPENDED));
 
         mockMvc.perform(patch("/api/v1/customers/1/suspend"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUSPENDED"));
+
+        verify(customerService).suspendCustomer(1L, actor);
     }
 
     @Test
     void activateCustomerReturnsActiveCustomer() throws Exception {
-        when(customerService.activateCustomer(1L))
+        AccountPrincipal actor = authenticateOwner();
+        when(customerService.activateCustomer(1L, actor))
                 .thenReturn(customer(1L, CustomerStatus.ACTIVE));
 
         mockMvc.perform(patch("/api/v1/customers/1/activate"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
 
-        verify(customerService).activateCustomer(1L);
+        verify(customerService).activateCustomer(1L, actor);
+    }
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private static AccountPrincipal authenticateOwner() {
+        var actor = new AccountPrincipal(7L, null, "test-owner", Set.of("OWNER"), Set.of("customer:manage"));
+        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                actor, null, List.of(new SimpleGrantedAuthority("customer:manage"))));
+        return actor;
     }
 
     private CustomerResponse customer(Long id, CustomerStatus status) {

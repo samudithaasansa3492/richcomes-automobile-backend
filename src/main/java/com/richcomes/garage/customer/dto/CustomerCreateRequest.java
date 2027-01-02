@@ -9,6 +9,7 @@ import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
+import java.util.Locale;
 
 public class CustomerCreateRequest {
 
@@ -87,7 +88,7 @@ public class CustomerCreateRequest {
     public void setNic(String nic) {
         this.nic = nic == null || nic.isBlank()
                 ? null
-                : nic.trim();
+                : nic.trim().toUpperCase(Locale.ROOT);
     }
 
     public String getAddress() {
@@ -121,9 +122,12 @@ public class CustomerCreateRequest {
     }
 
     public void setEmail(String email) {
-        this.email = email == null
+        String normalized = email == null
                 ? null
                 : email.trim();
+        this.email = normalized == null || normalized.isBlank()
+                ? null
+                : normalized.toLowerCase(Locale.ROOT);
     }
 
     public String getVatNumber() {

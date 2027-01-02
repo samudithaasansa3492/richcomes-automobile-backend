@@ -2,12 +2,13 @@ package com.richcomes.garage.customer.repository;
 
 import com.richcomes.garage.customer.entity.Customer;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.util.List;
 import java.util.Optional;
 
 public interface CustomerRepository
-        extends JpaRepository<Customer, Long> {
+        extends JpaRepository<Customer, Long>, JpaSpecificationExecutor<Customer> {
 
     // Serialize customer edits, status changes, and linked account registration.
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
@@ -17,6 +18,8 @@ public interface CustomerRepository
     Optional<Customer> findByNic(String nic);
 
     boolean existsByNic(String nic);
+
+    boolean existsByNicAndIdNot(String nic, Long id);
 
     List<Customer> findByNameContainingIgnoreCase(String name);
 
