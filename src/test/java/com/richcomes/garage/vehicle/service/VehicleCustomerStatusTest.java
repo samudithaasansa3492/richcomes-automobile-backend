@@ -3,7 +3,7 @@ package com.richcomes.garage.vehicle.service;
 
 import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.customer.enums.CustomerStatus;
-import com.richcomes.garage.customer.service.CustomerService;
+import com.richcomes.garage.customer.repository.CustomerRepository;
 import com.richcomes.garage.vehicle.dto.VehicleCreateRequest;
 import com.richcomes.garage.vehicle.entity.Vehicle;
 import com.richcomes.garage.vehicle.enums.VehicleStatus;
@@ -33,7 +33,7 @@ class VehicleCustomerStatusTest {
     private VehicleRepository vehicleRepository;
 
     @Mock
-    private CustomerService customerService;
+    private CustomerRepository customerRepository;
 
     @InjectMocks
     private VehicleService vehicleService;
@@ -50,10 +50,10 @@ class VehicleCustomerStatusTest {
 
         request.setVehicleNumber(" abc-2477 ");
 
-        when(customerService.getCustomerEntityById(CUSTOMER_ID))
-                .thenReturn(customer);
+        when(customerRepository.lockById(CUSTOMER_ID))
+                .thenReturn(Optional.of(customer));
 
-        when(vehicleRepository.save(any(Vehicle.class)))
+        when(vehicleRepository.saveAndFlush(any(Vehicle.class)))
                 .thenAnswer(invocation -> {
                     Vehicle vehicle = invocation.getArgument(0);
                     ReflectionTestUtils.setField(
@@ -77,7 +77,7 @@ class VehicleCustomerStatusTest {
                 response.getCurrentMileage()
         );
 
-        verify(vehicleRepository).save(any(Vehicle.class));
+        verify(vehicleRepository).saveAndFlush(any(Vehicle.class));
     }
 
     @Test
@@ -85,8 +85,8 @@ class VehicleCustomerStatusTest {
 
         Customer customer = createCustomer(CustomerStatus.SUSPENDED);
 
-        when(customerService.getCustomerEntityById(CUSTOMER_ID))
-                .thenReturn(customer);
+        when(customerRepository.lockById(CUSTOMER_ID))
+                .thenReturn(Optional.of(customer));
 
         VehicleCreateRequest request = validCreateRequest();
 
@@ -101,7 +101,7 @@ class VehicleCustomerStatusTest {
         );
 
         verify(vehicleRepository, never())
-                .save(any(Vehicle.class));
+                .saveAndFlush(any(Vehicle.class));
     }
 
     @Test
@@ -114,10 +114,11 @@ class VehicleCustomerStatusTest {
                 VehicleStatus.INACTIVE
         );
 
-        when(vehicleRepository.findById(VEHICLE_ID))
+        when(vehicleRepository.lockById(VEHICLE_ID))
                 .thenReturn(Optional.of(vehicle));
+        when(customerRepository.lockById(CUSTOMER_ID)).thenReturn(Optional.of(customer));
 
-        when(vehicleRepository.save(vehicle))
+        when(vehicleRepository.saveAndFlush(vehicle))
                 .thenReturn(vehicle);
 
         var response = vehicleService.activateVehicle(VEHICLE_ID);
@@ -129,7 +130,7 @@ class VehicleCustomerStatusTest {
 
         assertEquals(VEHICLE_ID, response.getId());
 
-        verify(vehicleRepository).save(vehicle);
+        verify(vehicleRepository).saveAndFlush(vehicle);
     }
 
     @Test
@@ -142,8 +143,9 @@ class VehicleCustomerStatusTest {
                 VehicleStatus.INACTIVE
         );
 
-        when(vehicleRepository.findById(VEHICLE_ID))
+        when(vehicleRepository.lockById(VEHICLE_ID))
                 .thenReturn(Optional.of(vehicle));
+        when(customerRepository.lockById(CUSTOMER_ID)).thenReturn(Optional.of(customer));
 
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
@@ -161,7 +163,7 @@ class VehicleCustomerStatusTest {
         );
 
         verify(vehicleRepository, never())
-                .save(any(Vehicle.class));
+                .saveAndFlush(any(Vehicle.class));
     }
 
     @Test
@@ -172,7 +174,7 @@ class VehicleCustomerStatusTest {
                 VehicleStatus.INACTIVE
         );
 
-        when(vehicleRepository.findById(VEHICLE_ID))
+        when(vehicleRepository.lockById(VEHICLE_ID))
                 .thenReturn(Optional.of(vehicle));
 
         ResponseStatusException exception = assertThrows(
@@ -186,7 +188,7 @@ class VehicleCustomerStatusTest {
         );
 
         verify(vehicleRepository, never())
-                .save(any(Vehicle.class));
+                .saveAndFlush(any(Vehicle.class));
     }
 
     @Test
@@ -207,10 +209,10 @@ class VehicleCustomerStatusTest {
                 exception.getStatusCode()
         );
 
-        verifyNoInteractions(customerService);
+        verifyNoInteractions(customerRepository);
 
         verify(vehicleRepository, never())
-                .save(any(Vehicle.class));
+                .saveAndFlush(any(Vehicle.class));
     }
 
     @Test
@@ -231,7 +233,7 @@ class VehicleCustomerStatusTest {
         );
 
         verify(vehicleRepository, never())
-                .save(any(Vehicle.class));
+                .saveAndFlush(any(Vehicle.class));
     }
 
     @Test
@@ -252,7 +254,7 @@ class VehicleCustomerStatusTest {
         );
 
         verify(vehicleRepository, never())
-                .save(any(Vehicle.class));
+                .saveAndFlush(any(Vehicle.class));
     }
 
     @Test
@@ -273,7 +275,7 @@ class VehicleCustomerStatusTest {
         );
 
         verify(vehicleRepository, never())
-                .save(any(Vehicle.class));
+                .saveAndFlush(any(Vehicle.class));
     }
 
     @Test
@@ -294,7 +296,7 @@ class VehicleCustomerStatusTest {
         );
 
         verify(vehicleRepository, never())
-                .save(any(Vehicle.class));
+                .saveAndFlush(any(Vehicle.class));
     }
 
     private VehicleCreateRequest validCreateRequest() {

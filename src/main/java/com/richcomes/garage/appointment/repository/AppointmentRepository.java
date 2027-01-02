@@ -13,6 +13,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -43,6 +44,14 @@ public interface AppointmentRepository
     List<Appointment> findByVehicle_Id(
             Long vehicleId
     );
+
+    @Query("""
+            select case when count(a) > 0 then true else false end
+            from Appointment a where a.status in :statuses
+            and (a.vehicle.id = :id or (a.vehicle is null and a.vehicleNumber = :number))
+            """)
+    boolean hasOngoingForVehicle(@Param("id") Long vehicleId, @Param("number") String vehicleNumber,
+                                 @Param("statuses") Collection<AppointmentStatus> statuses);
 
     List<Appointment>
     findByConfirmedDateAndStatusOrderByAppointmentTimeAscIdAsc(

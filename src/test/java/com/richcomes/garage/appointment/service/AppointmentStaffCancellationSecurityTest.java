@@ -5,7 +5,6 @@ import com.richcomes.garage.appointment.entity.Appointment;
 import com.richcomes.garage.appointment.enums.AppointmentStatus;
 import com.richcomes.garage.appointment.repository.AppointmentRepository;
 import com.richcomes.garage.auth.security.AccountPrincipal;
-import com.richcomes.garage.customer.service.CustomerService;
 import com.richcomes.garage.vehicle.service.VehicleService;
 
 import org.junit.jupiter.api.Test;
@@ -35,9 +34,6 @@ class AppointmentStaffCancellationSecurityTest {
 
     @Mock
     private AppointmentRepository appointmentRepository;
-
-    @Mock
-    private CustomerService customerService;
 
     @Mock
     private VehicleService vehicleService;

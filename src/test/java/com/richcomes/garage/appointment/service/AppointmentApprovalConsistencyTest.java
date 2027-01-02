@@ -6,7 +6,6 @@ import com.richcomes.garage.appointment.enums.AppointmentStatus;
 import com.richcomes.garage.appointment.repository.AppointmentRepository;
 import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.customer.enums.CustomerStatus;
-import com.richcomes.garage.customer.service.CustomerService;
 import com.richcomes.garage.vehicle.entity.Vehicle;
 import com.richcomes.garage.vehicle.enums.VehicleStatus;
 import com.richcomes.garage.vehicle.service.VehicleService;
@@ -34,9 +33,6 @@ class AppointmentApprovalConsistencyTest {
 
     @Mock
     private AppointmentRepository appointmentRepository;
-
-    @Mock
-    private CustomerService customerService;
 
     @Mock
     private VehicleService vehicleService;
@@ -78,6 +74,7 @@ class AppointmentApprovalConsistencyTest {
         assertNotNull(response.getContactedAt());
 
         verify(appointmentRepository).save(appointment);
+        verify(vehicleService).requireActiveVehicleForWork(20L, 10L);
     }
 
     @Test
@@ -91,6 +88,8 @@ class AppointmentApprovalConsistencyTest {
 
         when(appointmentRepository.findByIdForUpdate(APPOINTMENT_ID))
                 .thenReturn(Optional.of(appointment));
+        when(vehicleService.requireActiveVehicleForWork(20L, 10L))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT));
 
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
@@ -119,6 +118,8 @@ class AppointmentApprovalConsistencyTest {
 
         when(appointmentRepository.findByIdForUpdate(APPOINTMENT_ID))
                 .thenReturn(Optional.of(appointment));
+        when(vehicleService.requireActiveVehicleForWork(20L, 10L))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT));
 
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
@@ -147,6 +148,8 @@ class AppointmentApprovalConsistencyTest {
 
         when(appointmentRepository.findByIdForUpdate(APPOINTMENT_ID))
                 .thenReturn(Optional.of(appointment));
+        when(vehicleService.requireActiveVehicleForWork(20L, 10L))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT));
 
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
@@ -223,6 +226,7 @@ class AppointmentApprovalConsistencyTest {
         assertNull(response.getVehicleId());
 
         verify(appointmentRepository).save(appointment);
+        verifyNoInteractions(vehicleService);
     }
 
     private Appointment registeredAppointment(
