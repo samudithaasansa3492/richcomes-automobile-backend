@@ -4,25 +4,29 @@ package com.richcomes.garage.appointment.service;
 import com.richcomes.garage.appointment.entity.Appointment;
 import com.richcomes.garage.appointment.enums.AppointmentStatus;
 import com.richcomes.garage.appointment.repository.AppointmentRepository;
+import com.richcomes.garage.audit.service.AuditLogService;
+import com.richcomes.garage.auth.security.AccountPrincipal;
 import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.customer.enums.CustomerStatus;
 import com.richcomes.garage.vehicle.entity.Vehicle;
 import com.richcomes.garage.vehicle.enums.VehicleStatus;
 import com.richcomes.garage.vehicle.service.VehicleService;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,10 +41,19 @@ class AppointmentApprovalConsistencyTest {
     @Mock
     private VehicleService vehicleService;
 
-    @InjectMocks
+    @Mock
+    private AuditLogService auditLogService;
+
     private AppointmentService appointmentService;
 
+    @BeforeEach
+    void setUp() {
+        appointmentService = new AppointmentService(appointmentRepository, vehicleService, auditLogService, Clock.systemUTC());
+    }
+
     private static final Long APPOINTMENT_ID = 105L;
+    private static final AccountPrincipal MANAGER = new AccountPrincipal(
+            50L, null, "staff", Set.of("OWNER"), Set.of("appointment:manage"));
 
     private LocalDate futureDate() {
         return LocalDate.now(ZoneId.of("Asia/Colombo")).plusDays(2);
@@ -65,7 +78,8 @@ class AppointmentApprovalConsistencyTest {
                 APPOINTMENT_ID,
                 futureDate(),
                 LocalTime.of(9, 0),
-                "Confirmed with customer"
+                "Confirmed with customer",
+                MANAGER
         );
 
         assertEquals(AppointmentStatus.APPROVED, response.getStatus());
@@ -97,7 +111,8 @@ class AppointmentApprovalConsistencyTest {
                         APPOINTMENT_ID,
                         futureDate(),
                         LocalTime.of(10, 0),
-                        null
+                        null,
+                        MANAGER
                 )
         );
 
@@ -127,7 +142,8 @@ class AppointmentApprovalConsistencyTest {
                         APPOINTMENT_ID,
                         futureDate(),
                         LocalTime.of(10, 0),
-                        null
+                        null,
+                        MANAGER
                 )
         );
 
@@ -157,7 +173,8 @@ class AppointmentApprovalConsistencyTest {
                         APPOINTMENT_ID,
                         futureDate(),
                         LocalTime.of(11, 0),
-                        null
+                        null,
+                        MANAGER
                 )
         );
 
@@ -187,7 +204,8 @@ class AppointmentApprovalConsistencyTest {
                         APPOINTMENT_ID,
                         futureDate(),
                         LocalTime.of(12, 0),
-                        null
+                        null,
+                        MANAGER
                 )
         );
 
@@ -197,9 +215,10 @@ class AppointmentApprovalConsistencyTest {
     }
 
     @Test
-    void shouldAllowGuestAppointmentApproval() {
+    void shouldAllowUnlinkedStaffAppointmentApproval() {
 
         Appointment appointment = new Appointment();
+        ReflectionTestUtils.setField(appointment, "id", APPOINTMENT_ID);
 
         appointment.setStatus(AppointmentStatus.PENDING);
         appointment.setCustomerName("Guest Customer");
@@ -217,7 +236,8 @@ class AppointmentApprovalConsistencyTest {
                 APPOINTMENT_ID,
                 futureDate(),
                 LocalTime.of(14, 0),
-                "Guest booking confirmed"
+                "Guest booking confirmed",
+                MANAGER
         );
 
         assertEquals(AppointmentStatus.APPROVED, response.getStatus());
@@ -252,6 +272,7 @@ class AppointmentApprovalConsistencyTest {
         }
 
         Appointment appointment = new Appointment();
+        ReflectionTestUtils.setField(appointment, "id", APPOINTMENT_ID);
         appointment.setStatus(AppointmentStatus.PENDING);
         appointment.setCustomer(customer);
         appointment.setVehicle(vehicle);

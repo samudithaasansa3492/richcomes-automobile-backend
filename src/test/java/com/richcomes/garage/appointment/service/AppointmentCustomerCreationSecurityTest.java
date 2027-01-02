@@ -6,6 +6,7 @@ import com.richcomes.garage.appointment.dto.GuestAppointmentCreateRequest;
 import com.richcomes.garage.appointment.entity.Appointment;
 import com.richcomes.garage.appointment.enums.AppointmentStatus;
 import com.richcomes.garage.appointment.repository.AppointmentRepository;
+import com.richcomes.garage.audit.service.AuditLogService;
 import com.richcomes.garage.auth.security.AccountPrincipal;
 import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.customer.enums.CustomerStatus;
@@ -13,23 +14,30 @@ import com.richcomes.garage.vehicle.entity.Vehicle;
 import com.richcomes.garage.vehicle.enums.VehicleStatus;
 import com.richcomes.garage.vehicle.service.VehicleService;
 
+import org.hibernate.exception.ConstraintViolationException;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.sql.SQLException;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -41,8 +49,18 @@ class AppointmentCustomerCreationSecurityTest {
     @Mock
     private VehicleService vehicleService;
 
-    @InjectMocks
+    @Mock
+    private AuditLogService auditLogService;
+
     private AppointmentService appointmentService;
+
+    @BeforeEach
+    void setUp() {
+        appointmentService = new AppointmentService(appointmentRepository, vehicleService, auditLogService, Clock.systemUTC());
+    }
+
+    private static final AccountPrincipal STAFF = new AccountPrincipal(
+            50L, null, "staff", Set.of("CASHIER"), Set.of("appointment:create"));
 
     private final Long customerId = 10L;
     private final Long vehicleId = 20L;
@@ -53,7 +71,7 @@ class AppointmentCustomerCreationSecurityTest {
         Vehicle vehicle = vehicle(customer, VehicleStatus.ACTIVE);
 
         when(vehicleService.requireActiveVehicleForWork(vehicleId, customerId)).thenReturn(vehicle);
-        when(appointmentRepository.save(any(Appointment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        mockAppointmentInsert();
 
         var response = appointmentService.createCustomerAppointment(
                 customerRequest(),
@@ -62,7 +80,7 @@ class AppointmentCustomerCreationSecurityTest {
 
         assertEquals(AppointmentStatus.PENDING, response.getStatus());
         verify(vehicleService).requireActiveVehicleForWork(vehicleId, customerId);
-        verify(appointmentRepository).save(any(Appointment.class));
+        verify(appointmentRepository).saveAndFlush(any(Appointment.class));
     }
 
     @Test
@@ -74,7 +92,7 @@ class AppointmentCustomerCreationSecurityTest {
                 () -> appointmentService.createCustomerAppointment(customerRequest(), principal(customerId)));
 
         assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
-        verify(appointmentRepository, never()).save(any(Appointment.class));
+        verify(appointmentRepository, never()).saveAndFlush(any(Appointment.class));
     }
 
     @Test
@@ -86,7 +104,7 @@ class AppointmentCustomerCreationSecurityTest {
                 () -> appointmentService.createCustomerAppointment(customerRequest(), principal(customerId)));
 
         assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
-        verify(appointmentRepository, never()).save(any(Appointment.class));
+        verify(appointmentRepository, never()).saveAndFlush(any(Appointment.class));
     }
 
     @Test
@@ -98,7 +116,7 @@ class AppointmentCustomerCreationSecurityTest {
                 () -> appointmentService.createCustomerAppointment(customerRequest(), principal(customerId)));
 
         assertEquals(HttpStatus.NOT_FOUND, exception.getStatusCode());
-        verify(appointmentRepository, never()).save(any(Appointment.class));
+        verify(appointmentRepository, never()).saveAndFlush(any(Appointment.class));
     }
 
     @Test
@@ -112,7 +130,7 @@ class AppointmentCustomerCreationSecurityTest {
                     () -> appointmentService.createCustomerAppointment(customerRequest(), principal));
             assertEquals(HttpStatus.FORBIDDEN, exception.getStatusCode());
         }
-        verify(appointmentRepository, never()).save(any(Appointment.class));
+        verify(appointmentRepository, never()).saveAndFlush(any(Appointment.class));
     }
 
     @Test
@@ -121,54 +139,78 @@ class AppointmentCustomerCreationSecurityTest {
                 () -> appointmentService.createGuestAppointment(new GuestAppointmentCreateRequest()));
 
         assertEquals(HttpStatus.FORBIDDEN, exception.getStatusCode());
-        verify(appointmentRepository, never()).save(any(Appointment.class));
+        verify(appointmentRepository, never()).saveAndFlush(any(Appointment.class));
     }
 
     @Test
     void staffPlateOnlyAppointmentCreationRemainsSupported() {
-        AppointmentCreateRequest request = new AppointmentCreateRequest();
-        request.setCustomerName("Staff Visitor");
-        request.setCustomerMobile("0771234567");
-        request.setVehicleNumber("ABC-2477");
-        request.setRequestedDate(LocalDate.now().plusDays(2));
+        AppointmentCreateRequest request = staffRequest();
+        mockAppointmentInsert();
 
-        when(appointmentRepository.save(any(Appointment.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-        var response = appointmentService.createAppointment(request);
+        var response = appointmentService.createAppointment(request, STAFF);
 
         assertEquals(AppointmentStatus.PENDING, response.getStatus());
         verify(vehicleService, never()).requireActiveVehicleForWork(any(), any());
-        verify(appointmentRepository).save(any(Appointment.class));
+        verify(appointmentRepository).saveAndFlush(any(Appointment.class));
     }
 
     @Test
     void registeredStaffAppointmentUsesSharedActivePairValidation() {
         Customer customer = customer(CustomerStatus.ACTIVE);
         Vehicle vehicle = vehicle(customer, VehicleStatus.ACTIVE);
-        AppointmentCreateRequest request = new AppointmentCreateRequest();
+        AppointmentCreateRequest request = staffRequest();
         request.setCustomerId(customerId);
         request.setVehicleId(vehicleId);
-        request.setCustomerName("Nimal Perera");
-        request.setCustomerMobile("0771234567");
-        request.setVehicleNumber("ABC-2477");
-        request.setRequestedDate(LocalDate.now().plusDays(2));
 
-        customer.setName("Nimal Perera");
-        customer.setMobile("0771234567");
-        vehicle.setVehicleNumber("ABC-2477");
         when(vehicleService.requireActiveVehicleForWork(vehicleId, customerId)).thenReturn(vehicle);
-        when(appointmentRepository.save(any(Appointment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        mockAppointmentInsert();
 
-        var response = appointmentService.createAppointment(request);
+        var response = appointmentService.createAppointment(request, STAFF);
 
         assertEquals(AppointmentStatus.PENDING, response.getStatus());
         verify(vehicleService).requireActiveVehicleForWork(vehicleId, customerId);
     }
 
+    @Test
+    void translatesOnlyTheNamedActivePlateIndexViolationAndSkipsAudit() {
+        var duplicate = integrityViolation("uq_appointments_active_vehicle_number");
+        var unrelated = integrityViolation("unrelated_constraint");
+        when(appointmentRepository.saveAndFlush(any(Appointment.class))).thenThrow(duplicate, unrelated);
+
+        var conflict = assertThrows(ResponseStatusException.class,
+                () -> appointmentService.createAppointment(staffRequest(), STAFF));
+        assertEquals(HttpStatus.CONFLICT, conflict.getStatusCode());
+        assertSame(unrelated, assertThrows(DataIntegrityViolationException.class,
+                () -> appointmentService.createAppointment(staffRequest(), STAFF)));
+        verifyNoInteractions(auditLogService);
+    }
+
+    private DataIntegrityViolationException integrityViolation(String constraintName) {
+        return new DataIntegrityViolationException("Insert failed", new ConstraintViolationException(
+                "Constraint violation", new SQLException("Unique violation", "23505"), constraintName));
+    }
+
+    private AppointmentCreateRequest staffRequest() {
+        AppointmentCreateRequest request = new AppointmentCreateRequest();
+        request.setCustomerName("Nimal Perera");
+        request.setCustomerMobile("0771234567");
+        request.setVehicleNumber("ABC-2477");
+        request.setRequestedDate(LocalDate.now(ZoneId.of("Asia/Colombo")).plusDays(2));
+        return request;
+    }
+
+    private void mockAppointmentInsert() {
+        when(appointmentRepository.saveAndFlush(any(Appointment.class))).thenAnswer(invocation -> {
+            Appointment appointment = invocation.getArgument(0);
+            ReflectionTestUtils.setField(appointment, "id", 105L);
+            return appointment;
+        });
+    }
+
     private CustomerAppointmentCreateRequest customerRequest() {
         CustomerAppointmentCreateRequest request = new CustomerAppointmentCreateRequest();
         request.setVehicleId(vehicleId);
-        request.setRequestedDate(LocalDate.now().plusDays(2));
+        request.setRequestedDate(LocalDate.now(ZoneId.of("Asia/Colombo")).plusDays(2));
         return request;
     }
 

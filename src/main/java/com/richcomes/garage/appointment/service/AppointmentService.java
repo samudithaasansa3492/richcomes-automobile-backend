@@ -2,26 +2,39 @@
 package com.richcomes.garage.appointment.service;
 
 import com.richcomes.garage.appointment.dto.AppointmentCreateRequest;
-import com.richcomes.garage.appointment.dto.CustomerAppointmentCreateRequest;
-import com.richcomes.garage.appointment.dto.GuestAppointmentCreateRequest;
 import com.richcomes.garage.appointment.dto.AppointmentResponse;
+import com.richcomes.garage.appointment.dto.CustomerAppointmentCreateRequest;
+import com.richcomes.garage.appointment.dto.CustomerAppointmentResponse;
+import com.richcomes.garage.appointment.dto.GuestAppointmentCreateRequest;
 import com.richcomes.garage.appointment.entity.Appointment;
 import com.richcomes.garage.appointment.enums.AppointmentStatus;
 import com.richcomes.garage.appointment.repository.AppointmentRepository;
+import com.richcomes.garage.audit.service.AuditLogService;
 import com.richcomes.garage.auth.security.AccountPrincipal;
 import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.vehicle.entity.Vehicle;
 import com.richcomes.garage.vehicle.service.VehicleService;
 
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Predicate;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -30,6 +43,12 @@ import java.util.regex.Pattern;
 @Service
 @Transactional
 public class AppointmentService {
+
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Colombo");
+    private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "createdAt", "id");
+    private static final Set<AppointmentStatus> ACTIVE_STATUSES =
+            Set.of(AppointmentStatus.PENDING, AppointmentStatus.APPROVED);
+    private static final String ACTIVE_VEHICLE_NUMBER_INDEX = "uq_appointments_active_vehicle_number";
 
     private static final Pattern MOBILE_PATTERN =
             Pattern.compile("^07[0-9]{8}$");
@@ -41,17 +60,25 @@ public class AppointmentService {
 
     private final AppointmentRepository appointmentRepository;
     private final VehicleService vehicleService;
+    private final AuditLogService auditLogService;
+    private final Clock businessClock;
 
     public AppointmentService(
             AppointmentRepository appointmentRepository,
-            VehicleService vehicleService) {
+            VehicleService vehicleService,
+            AuditLogService auditLogService,
+            Clock clock) {
 
         this.appointmentRepository = appointmentRepository;
         this.vehicleService = vehicleService;
+        this.auditLogService = auditLogService;
+        this.businessClock = clock.withZone(BUSINESS_ZONE);
     }
 
     public AppointmentResponse createAppointment(
-            AppointmentCreateRequest request) {
+            AppointmentCreateRequest request,
+            AccountPrincipal principal) {
+        requireStaffPermission(principal, "appointment:create", "Appointment creation permission is required");
 
         if (request == null) {
             throw new ResponseStatusException(
@@ -110,7 +137,7 @@ public class AppointmentService {
             );
         }
 
-        if (request.getRequestedDate().isBefore(LocalDate.now())) {
+        if (request.getRequestedDate().isBefore(LocalDate.now(businessClock))) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Requested date cannot be in the past"
@@ -152,27 +179,14 @@ public class AppointmentService {
         appointment.setServiceDescription(
                 normalizeOptional(request.getServiceDescription())
         );
-        appointment.setStatus(AppointmentStatus.PENDING);
-
-        Appointment savedAppointment =
-                appointmentRepository.save(appointment);
-
-        return mapToResponse(savedAppointment);
+        return saveNewAppointment(appointment, principal.accountId());
     }
 
     public AppointmentResponse createCustomerAppointment(
             CustomerAppointmentCreateRequest request,
             AccountPrincipal principal) {
 
-        if (principal == null
-                || principal.customerId() == null
-                || !principal.roles().equals(Set.of("CUSTOMER"))
-                || !principal.permissions().contains("customer:self")) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "Customer account authentication is required"
-            );
-        }
+        Long customerId = requireCustomer(principal);
 
         if (request == null) {
             throw new ResponseStatusException(
@@ -190,7 +204,7 @@ public class AppointmentService {
 
         LocalDate requestedDate = request.getRequestedDate();
 
-        if (requestedDate == null || requestedDate.isBefore(LocalDate.now())) {
+        if (requestedDate == null || requestedDate.isBefore(LocalDate.now(businessClock))) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Requested date must be today or a future date"
@@ -206,7 +220,7 @@ public class AppointmentService {
             );
         }
 
-        Vehicle vehicle = vehicleService.requireActiveVehicleForWork(request.getVehicleId(), principal.customerId());
+        Vehicle vehicle = vehicleService.requireActiveVehicleForWork(request.getVehicleId(), customerId);
         Customer customer = vehicle.getCustomer();
 
         Appointment appointment = new Appointment();
@@ -219,9 +233,7 @@ public class AppointmentService {
         );
         appointment.setRequestedDate(requestedDate);
         appointment.setServiceDescription(normalizeOptional(serviceDescription));
-        appointment.setStatus(AppointmentStatus.PENDING);
-
-        return mapToResponse(appointmentRepository.save(appointment));
+        return saveNewAppointment(appointment, principal.accountId());
     }
 
     public void createGuestAppointment(GuestAppointmentCreateRequest request) {
@@ -234,22 +246,13 @@ public class AppointmentService {
             String cancellationReason,
             AccountPrincipal principal) {
 
-        if (principal == null
-                || principal.accountId() == null
-                || principal.customerId() == null
-                || !principal.roles().equals(Set.of("CUSTOMER"))
-                || !principal.permissions().contains("customer:self")) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "Customer authentication is required"
-            );
-        }
+        Long customerId = requireCustomer(principal);
 
         String reason = validateCancellationReason(cancellationReason);
         Appointment appointment = findAppointmentByIdForUpdate(id);
 
         if (appointment.getCustomer() == null
-                || !principal.customerId().equals(
+                || !customerId.equals(
                 appointment.getCustomer().getId())) {
             throw new ResponseStatusException(
                     HttpStatus.NOT_FOUND,
@@ -266,24 +269,16 @@ public class AppointmentService {
                 "CUSTOMER"
         );
 
-        return mapToResponse(appointmentRepository.save(appointment));
+        return saveStatusChange(appointment, AppointmentStatus.CANCELLED, principal.accountId());
     }
 
     public AppointmentResponse cancelStaffAppointment(
             Long id,
             String cancellationReason,
+            String staffNotes,
             AccountPrincipal principal) {
 
-        if (principal == null
-                || principal.accountId() == null
-                || !(principal.roles().contains("OWNER")
-                || principal.roles().contains("CASHIER"))
-                || !principal.permissions().contains("appointment:manage")) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "Appointment management permission is required"
-            );
-        }
+        requireAppointmentManager(principal);
 
         String reason = validateCancellationReason(cancellationReason);
         Appointment appointment = findAppointmentByIdForUpdate(id);
@@ -303,7 +298,66 @@ public class AppointmentService {
                 "STAFF"
         );
 
-        return mapToResponse(appointmentRepository.save(appointment));
+        String notes = normalizeOptional(staffNotes);
+        if (notes != null) {
+            appointment.setStaffNotes(notes);
+        }
+        return saveStatusChange(appointment, AppointmentStatus.CANCELLED, principal.accountId());
+    }
+
+    @Transactional(readOnly = true)
+    public List<CustomerAppointmentResponse> getCustomerAppointments(AccountPrincipal principal) {
+        return appointmentRepository.findByCustomer_Id(requireCustomer(principal), NEWEST_FIRST)
+                .stream()
+                .map(this::mapToCustomerResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public CustomerAppointmentResponse getCustomerAppointment(Long id, AccountPrincipal principal) {
+        Long customerId = requireCustomer(principal);
+        validateAppointmentId(id);
+        return appointmentRepository.findByIdAndCustomer_Id(id, customerId)
+                .map(this::mapToCustomerResponse)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Appointment not found"));
+    }
+
+    @Transactional(readOnly = true)
+    public Page<AppointmentResponse> searchAppointments(
+            String customerName, String mobile, String vehicleNumber, AppointmentStatus status,
+            LocalDate requestedDate, LocalDate confirmedDate, int page, int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Page must be >= 0 and size between 1 and 100");
+        }
+
+        String name = normalizeOptional(customerName);
+        String phone = normalizeOptional(mobile);
+        String plate = normalizeOptional(vehicleNumber);
+        Specification<Appointment> filters = (root, query, builder) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (name != null) {
+                predicates.add(contains(builder, builder.lower(root.get("customerName")), name.toLowerCase(Locale.ROOT)));
+            }
+            if (phone != null) {
+                predicates.add(contains(builder, root.get("customerMobile"), phone));
+            }
+            if (plate != null) {
+                predicates.add(contains(builder, root.get("vehicleNumber"), normalizePlateText(plate)));
+            }
+            if (status != null) {
+                predicates.add(builder.equal(root.get("status"), status));
+            }
+            if (requestedDate != null) {
+                predicates.add(builder.equal(root.get("requestedDate"), requestedDate));
+            }
+            if (confirmedDate != null) {
+                predicates.add(builder.equal(root.get("confirmedDate"), confirmedDate));
+            }
+            return builder.and(predicates.toArray(Predicate[]::new));
+        };
+        return appointmentRepository.findAll(filters, PageRequest.of(page, size, NEWEST_FIRST))
+                .map(this::mapToResponse);
     }
 
     @Transactional(readOnly = true)
@@ -318,7 +372,7 @@ public class AppointmentService {
     @Transactional(readOnly = true)
     public List<AppointmentResponse> getTodayApprovedAppointments() {
 
-        LocalDate today = LocalDate.now(ZoneId.of("Asia/Colombo"));
+        LocalDate today = LocalDate.now(businessClock);
 
         return appointmentRepository
                 .findByConfirmedDateAndStatusOrderByAppointmentTimeAscIdAsc(
@@ -431,7 +485,9 @@ public class AppointmentService {
             Long id,
             LocalDate confirmedDate,
             LocalTime appointmentTime,
-            String staffNotes) {
+            String staffNotes,
+            AccountPrincipal principal) {
+        requireAppointmentManager(principal);
 
         Appointment appointment = findAppointmentByIdForUpdate(id);
 
@@ -462,8 +518,7 @@ public class AppointmentService {
         LocalDateTime schedule =
                 LocalDateTime.of(confirmedDate, appointmentTime);
 
-        LocalDateTime now =
-                LocalDateTime.now(ZoneId.of("Asia/Colombo"));
+        LocalDateTime now = LocalDateTime.now(businessClock);
 
         if (schedule.isBefore(now)) {
             throw new ResponseStatusException(
@@ -476,16 +531,16 @@ public class AppointmentService {
         appointment.setAppointmentTime(appointmentTime);
         appointment.setStaffNotes(normalizeOptional(staffNotes));
         appointment.setContactedAt(now);
-        appointment.setStatus(AppointmentStatus.APPROVED);
-
-        return mapToResponse(appointmentRepository.save(appointment));
+        return saveStatusChange(appointment, AppointmentStatus.APPROVED, principal.accountId());
     }
 
 
     public AppointmentResponse rejectAppointment(
             Long id,
             String rejectionReason,
-            String staffNotes) {
+            String staffNotes,
+            AccountPrincipal principal) {
+        requireAppointmentManager(principal);
 
         Appointment appointment = findAppointmentByIdForUpdate(id);
 
@@ -501,29 +556,29 @@ public class AppointmentService {
         appointment.setRejectionReason(rejectionReason.trim());
         appointment.setStaffNotes(normalizeOptional(staffNotes));
         appointment.setContactedAt(LocalDateTime.now());
-        appointment.setStatus(AppointmentStatus.REJECTED);
-
-        return mapToResponse(appointmentRepository.save(appointment));
+        return saveStatusChange(appointment, AppointmentStatus.REJECTED, principal.accountId());
     }
 
     public AppointmentResponse completeAppointment(
             Long id,
-            String staffNotes) {
+            String staffNotes,
+            AccountPrincipal principal) {
+        requireAppointmentManager(principal);
 
         Appointment appointment = findAppointmentByIdForUpdate(id);
 
         requireStatus(appointment, AppointmentStatus.APPROVED);
 
         appointment.setStaffNotes(normalizeOptional(staffNotes));
-        appointment.setStatus(AppointmentStatus.DONE);
-
-        return mapToResponse(appointmentRepository.save(appointment));
+        return saveStatusChange(appointment, AppointmentStatus.DONE, principal.accountId());
     }
 
     public AppointmentResponse markNotCompleted(
             Long id,
             String reason,
-            String staffNotes) {
+            String staffNotes,
+            AccountPrincipal principal) {
+        requireAppointmentManager(principal);
 
         Appointment appointment = findAppointmentByIdForUpdate(id);
 
@@ -538,19 +593,74 @@ public class AppointmentService {
 
         appointment.setNotCompletedReason(reason.trim());
         appointment.setStaffNotes(normalizeOptional(staffNotes));
-        appointment.setStatus(AppointmentStatus.NOT_COMPLETED);
+        return saveStatusChange(appointment, AppointmentStatus.NOT_COMPLETED, principal.accountId());
+    }
 
-        return mapToResponse(appointmentRepository.save(appointment));
+    private AppointmentResponse saveNewAppointment(Appointment appointment, Long actorAccountId) {
+        if (appointmentRepository.existsByVehicleNumberAndStatusIn(appointment.getVehicleNumber(), ACTIVE_STATUSES)) {
+            throw duplicateActiveAppointment();
+        }
+
+        Appointment saved;
+        try {
+            saved = appointmentRepository.saveAndFlush(appointment);
+        } catch (DataIntegrityViolationException exception) {
+            // The partial unique index arbitrates inserts from all application instances.
+            for (Throwable cause = exception.getCause(); cause != null; cause = cause.getCause()) {
+                if (cause instanceof ConstraintViolationException violation
+                        && ACTIVE_VEHICLE_NUMBER_INDEX.equalsIgnoreCase(violation.getConstraintName())) {
+                    throw duplicateActiveAppointment();
+                }
+            }
+            throw exception;
+        }
+
+        auditLogService.logEvent(actorAccountId, "CREATE", "APPOINTMENT", saved.getId(),
+                null, saved.getStatus().name(), "Appointment created", null);
+        return mapToResponse(saved);
+    }
+
+    private ResponseStatusException duplicateActiveAppointment() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "An active appointment already exists for this vehicle");
+    }
+
+    private AppointmentResponse saveStatusChange(Appointment appointment, AppointmentStatus status, Long actorAccountId) {
+        AppointmentStatus previousStatus = appointment.getStatus();
+        appointment.setStatus(status);
+        Appointment saved = appointmentRepository.save(appointment);
+        auditLogService.logEvent(actorAccountId, "STATUS_CHANGE", "APPOINTMENT", saved.getId(),
+                previousStatus.name(), status.name(), "Appointment status changed", null);
+        return mapToResponse(saved);
+    }
+
+    private Long requireCustomer(AccountPrincipal principal) {
+        if (!hasAccount(principal) || principal.customerId() == null || principal.customerId() <= 0
+                || !principal.roles().equals(Set.of("CUSTOMER"))
+                || !principal.permissions().contains("customer:self")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Customer authentication is required");
+        }
+        return principal.customerId();
+    }
+
+    private void requireAppointmentManager(AccountPrincipal principal) {
+        requireStaffPermission(principal, "appointment:manage", "Appointment management permission is required");
+    }
+
+    private void requireStaffPermission(AccountPrincipal principal, String permission, String message) {
+        if (!hasAccount(principal)
+                || !(principal.roles().contains("OWNER") || principal.roles().contains("CASHIER"))
+                || !principal.permissions().contains(permission)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, message);
+        }
+    }
+
+    private boolean hasAccount(AccountPrincipal principal) {
+        return principal != null && principal.accountId() != null && principal.accountId() > 0;
     }
 
     private Appointment findAppointmentById(Long id) {
 
-        if (id == null || id <= 0) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Valid appointment ID is required"
-            );
-        }
+        validateAppointmentId(id);
 
         return appointmentRepository.findById(id)
                 .orElseThrow(() ->
@@ -561,14 +671,18 @@ public class AppointmentService {
                 );
     }
 
-    private Appointment findAppointmentByIdForUpdate(Long id) {
-
+    private void validateAppointmentId(Long id) {
         if (id == null || id <= 0) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Valid appointment ID is required"
             );
         }
+    }
+
+    private Appointment findAppointmentByIdForUpdate(Long id) {
+
+        validateAppointmentId(id);
 
         return appointmentRepository.findByIdForUpdate(id)
                 .orElseThrow(() ->
@@ -610,7 +724,6 @@ public class AppointmentService {
         appointment.setCancelledAt(LocalDateTime.now());
         appointment.setCancelledByAccountId(actorAccountId);
         appointment.setCancelledByType(actorType);
-        appointment.setStatus(AppointmentStatus.CANCELLED);
     }
 
     private void requireStatus(
@@ -634,10 +747,7 @@ public class AppointmentService {
             );
         }
 
-        String normalized = value
-                .trim()
-                .toUpperCase(Locale.ROOT)
-                .replaceAll("\\s*-\\s*", "-");
+        String normalized = normalizePlateText(value);
 
         if (!VEHICLE_PATTERN.matcher(normalized).matches()) {
             throw new ResponseStatusException(
@@ -649,6 +759,15 @@ public class AppointmentService {
         return normalized;
     }
 
+    private String normalizePlateText(String value) {
+        return value.trim().toUpperCase(Locale.ROOT).replaceAll("\\s*-\\s*", "-");
+    }
+
+    private Predicate contains(CriteriaBuilder builder, Expression<String> field, String term) {
+        String escaped = term.replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        return builder.like(field, "%" + escaped + "%", '!');
+    }
+
     private String normalizeOptional(String value) {
 
         if (value == null || value.isBlank()) {
@@ -656,6 +775,12 @@ public class AppointmentService {
         }
 
         return value.trim();
+    }
+
+    private CustomerAppointmentResponse mapToCustomerResponse(Appointment appointment) {
+        return new CustomerAppointmentResponse(appointment.getId(), appointment.getVehicleNumber(),
+                appointment.getRequestedDate(), appointment.getConfirmedDate(), appointment.getAppointmentTime(),
+                appointment.getServiceDescription(), appointment.getStatus());
     }
 
     private AppointmentResponse mapToResponse(

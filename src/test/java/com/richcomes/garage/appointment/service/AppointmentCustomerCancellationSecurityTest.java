@@ -4,19 +4,21 @@ package com.richcomes.garage.appointment.service;
 import com.richcomes.garage.appointment.entity.Appointment;
 import com.richcomes.garage.appointment.enums.AppointmentStatus;
 import com.richcomes.garage.appointment.repository.AppointmentRepository;
+import com.richcomes.garage.audit.service.AuditLogService;
 import com.richcomes.garage.auth.security.AccountPrincipal;
 import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.vehicle.service.VehicleService;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.Set;
@@ -38,8 +40,15 @@ class AppointmentCustomerCancellationSecurityTest {
     @Mock
     private VehicleService vehicleService;
 
-    @InjectMocks
+    @Mock
+    private AuditLogService auditLogService;
+
     private AppointmentService appointmentService;
+
+    @BeforeEach
+    void setUp() {
+        appointmentService = new AppointmentService(appointmentRepository, vehicleService, auditLogService, Clock.systemUTC());
+    }
 
     @Test
     void shouldAllowCustomerToCancelOwnPendingAppointment() {

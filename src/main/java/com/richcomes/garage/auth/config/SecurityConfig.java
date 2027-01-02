@@ -65,6 +65,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/customer/vehicles", "/api/customer/vehicles/{id}")
                         .hasAuthority("customer:self")
 
+                        .requestMatchers(HttpMethod.GET, "/api/customer/appointments", "/api/customer/appointments/{id}")
+                        .hasAuthority("customer:self")
                         .requestMatchers(HttpMethod.POST, "/api/customer/appointments")
                         .hasAuthority("customer:self")
                         .requestMatchers(HttpMethod.PATCH, "/api/customer/appointments/{id}/cancel")

@@ -6,7 +6,9 @@ import com.richcomes.garage.appointment.enums.AppointmentStatus;
 
 import jakarta.persistence.LockModeType;
 
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -19,7 +21,7 @@ import java.util.Optional;
 
 @Repository
 public interface AppointmentRepository
-        extends JpaRepository<Appointment, Long> {
+        extends JpaRepository<Appointment, Long>, JpaSpecificationExecutor<Appointment> {
 
     List<Appointment> findByStatus(
             AppointmentStatus status
@@ -37,9 +39,11 @@ public interface AppointmentRepository
             String vehicleNumber
     );
 
-    List<Appointment> findByCustomer_Id(
-            Long customerId
-    );
+    List<Appointment> findByCustomer_Id(Long customerId, Sort sort);
+
+    Optional<Appointment> findByIdAndCustomer_Id(Long id, Long customerId);
+
+    boolean existsByVehicleNumberAndStatusIn(String vehicleNumber, Collection<AppointmentStatus> statuses);
 
     List<Appointment> findByVehicle_Id(
             Long vehicleId

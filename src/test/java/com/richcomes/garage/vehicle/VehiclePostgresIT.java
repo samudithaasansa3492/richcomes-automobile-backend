@@ -6,6 +6,7 @@ import com.richcomes.garage.auth.entity.UserAccount;
 import com.richcomes.garage.auth.repository.PermissionRepository;
 import com.richcomes.garage.auth.repository.RoleRepository;
 import com.richcomes.garage.auth.repository.UserAccountRepository;
+import com.richcomes.garage.auth.security.AccountPrincipal;
 import com.richcomes.garage.auth.service.AccessTokenService;
 import com.richcomes.garage.customer.repository.CustomerRepository;
 import com.richcomes.garage.employee.entity.Employee;
@@ -219,7 +220,8 @@ class VehiclePostgresIT {
         long customer = customer("ACTIVE");
         var vehicle = register(customer, plate());
         var request = booking(customer, vehicle.getId(), vehicle.getVehicleNumber());
-        Runnable book = () -> appointments.createAppointment(request);
+        var actor = AccountPrincipal.from(staffAccount(EmployeePosition.CASHIER, "appointment:create"));
+        Runnable book = () -> appointments.createAppointment(request, actor);
         Runnable deactivate = () -> vehicles.deactivateVehicle(vehicle.getId());
         var error = bookingFirst ? race(book, deactivate) : race(deactivate, book);
         assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
@@ -245,24 +247,25 @@ class VehiclePostgresIT {
         sql.update("UPDATE garage.service_jobs SET status='COMPLETED' WHERE job_no=?", jobNo);
 
         var staffBooking = booking(null, null, vehicle.getVehicleNumber());
-        var appointment = appointments.createAppointment(staffBooking);
+        var actor = AccountPrincipal.from(staffAccount(EmployeePosition.CASHIER, "appointment:create", "appointment:manage"));
+        var appointment = appointments.createAppointment(staffBooking, actor);
         assertNull(appointment.getCustomerId());
         assertNull(appointment.getVehicleId());
         assertEquals("Vehicle has ongoing appointments", assertThrows(ResponseStatusException.class,
                 () -> vehicles.deactivateVehicle(vehicle.getId())).getReason());
-        appointments.approveAppointment(appointment.getId(), staffBooking.getRequestedDate(), LocalTime.NOON, null);
+        appointments.approveAppointment(appointment.getId(), staffBooking.getRequestedDate(), LocalTime.NOON, null, actor);
         assertEquals("Vehicle has ongoing appointments", assertThrows(ResponseStatusException.class,
                 () -> vehicles.deactivateVehicle(vehicle.getId())).getReason());
-        appointments.completeAppointment(appointment.getId(), null);
+        appointments.completeAppointment(appointment.getId(), null, actor);
         assertEquals(VehicleStatus.INACTIVE, vehicles.deactivateVehicle(vehicle.getId()).getStatus());
         assertEquals("COMPLETED", sql.queryForObject(
                 "SELECT status FROM garage.service_jobs WHERE job_no=?", String.class, jobNo));
         assertEquals(1, sql.queryForObject("SELECT count(*) FROM garage.appointments WHERE id=?", Integer.class, appointment.getId()));
         assertEquals(VehicleStatus.ACTIVE, vehicles.activateVehicle(vehicle.getId()).getStatus());
         sql.update("UPDATE garage.customers SET status='SUSPENDED' WHERE id=?", customer);
-        var historical = appointments.createAppointment(staffBooking);
-        appointments.approveAppointment(historical.getId(), staffBooking.getRequestedDate(), LocalTime.NOON, null);
-        assertNull(appointments.createAppointment(booking(null, null, plate())).getVehicleId());
+        var historical = appointments.createAppointment(staffBooking, actor);
+        appointments.approveAppointment(historical.getId(), staffBooking.getRequestedDate(), LocalTime.NOON, null, actor);
+        assertNull(appointments.createAppointment(booking(null, null, plate()), actor).getVehicleId());
     }
 
     @Test

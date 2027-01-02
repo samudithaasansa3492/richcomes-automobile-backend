@@ -11,6 +11,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
+import org.springframework.data.web.PagedModel;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -35,14 +36,29 @@ public class AppointmentController {
 
     @PostMapping
     public ResponseEntity<AppointmentResponse> createAppointment(
-            @Valid @RequestBody AppointmentCreateRequest request) {
+            @Valid @RequestBody AppointmentCreateRequest request,
+            @AuthenticationPrincipal AccountPrincipal principal) {
 
         AppointmentResponse response =
-                appointmentService.createAppointment(request);
+                appointmentService.createAppointment(request, principal);
 
         return ResponseEntity
                 .status(HttpStatus.CREATED)
                 .body(response);
+    }
+
+    @GetMapping("/search")
+    public PagedModel<AppointmentResponse> searchAppointments(
+            @RequestParam(required = false) String customerName,
+            @RequestParam(required = false) String mobile,
+            @RequestParam(required = false) String vehicleNumber,
+            @RequestParam(required = false) AppointmentStatus status,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate requestedDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate confirmedDate,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "25") int size) {
+        return new PagedModel<>(appointmentService.searchAppointments(
+                customerName, mobile, vehicleNumber, status, requestedDate, confirmedDate, page, size));
     }
 
     @GetMapping
@@ -126,14 +142,16 @@ public class AppointmentController {
     @PatchMapping("/{id}/approve")
     public ResponseEntity<AppointmentResponse> approveAppointment(
             @PathVariable Long id,
-            @Valid @RequestBody AppointmentApproveRequest request) {
+            @Valid @RequestBody AppointmentApproveRequest request,
+            @AuthenticationPrincipal AccountPrincipal principal) {
 
         return ResponseEntity.ok(
                 appointmentService.approveAppointment(
                         id,
                         request.confirmedDate(),
                         request.appointmentTime(),
-                        request.staffNotes()
+                        request.staffNotes(),
+                        principal
                 )
         );
     }
@@ -141,13 +159,15 @@ public class AppointmentController {
     @PatchMapping("/{id}/reject")
     public ResponseEntity<AppointmentResponse> rejectAppointment(
             @PathVariable Long id,
-            @Valid @RequestBody AppointmentReasonRequest request) {
+            @Valid @RequestBody AppointmentReasonRequest request,
+            @AuthenticationPrincipal AccountPrincipal principal) {
 
         return ResponseEntity.ok(
                 appointmentService.rejectAppointment(
                         id,
                         request.reason(),
-                        request.staffNotes()
+                        request.staffNotes(),
+                        principal
                 )
         );
     }
@@ -155,12 +175,14 @@ public class AppointmentController {
     @PatchMapping("/{id}/complete")
     public ResponseEntity<AppointmentResponse> completeAppointment(
             @PathVariable Long id,
-            @Valid @RequestBody AppointmentNotesRequest request) {
+            @Valid @RequestBody AppointmentNotesRequest request,
+            @AuthenticationPrincipal AccountPrincipal principal) {
 
         return ResponseEntity.ok(
                 appointmentService.completeAppointment(
                         id,
-                        request.staffNotes()
+                        request.staffNotes(),
+                        principal
                 )
         );
     }
@@ -168,13 +190,15 @@ public class AppointmentController {
     @PatchMapping("/{id}/not-completed")
     public ResponseEntity<AppointmentResponse> markNotCompleted(
             @PathVariable Long id,
-            @Valid @RequestBody AppointmentReasonRequest request) {
+            @Valid @RequestBody AppointmentReasonRequest request,
+            @AuthenticationPrincipal AccountPrincipal principal) {
 
         return ResponseEntity.ok(
                 appointmentService.markNotCompleted(
                         id,
                         request.reason(),
-                        request.staffNotes()
+                        request.staffNotes(),
+                        principal
                 )
         );
     }
@@ -189,6 +213,7 @@ public class AppointmentController {
                 appointmentService.cancelStaffAppointment(
                         id,
                         request.reason(),
+                        request.staffNotes(),
                         principal
                 )
         );

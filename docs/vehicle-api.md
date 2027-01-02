@@ -62,6 +62,16 @@ Staff create appointments with `POST /api/v1/appointments` and `appointment:crea
 
 `PATCH /api/v1/appointments/{id}/approve` requires `appointment:manage`, a `PENDING` appointment, and a confirmed date and time that have not passed in `Asia/Colombo`. For a linked appointment, approval requires both references and revalidates ownership and both `ACTIVE` statuses. A record with only one reference returns `409`. A staff plate-only appointment stays unlinked on approval, and the service performs no plate or owner lookup. Successful approval changes the status to `APPROVED`.
 
+Customer and staff submissions share one active booking per normalized plate across all dates. Both `PENDING` and `APPROVED` block a new booking and return `409`. Terminal appointments remain in the booking history. Creation, approval, and the daily schedule use the Colombo business date.
+
+`GET /api/customer/appointments` returns the customer's appointments newest first. `GET /api/customer/appointments/{id}` returns one owned appointment and responds with `404` for a missing or other customer's appointment. Both require `customer:self` and return only the appointment ID, plate, requested date, confirmed date, appointment time, service description, and status.
+
+`GET /api/v1/appointments/search` requires `appointment:read`. It combines any supplied `customerName`, `mobile`, and `vehicleNumber` substring filters with exact `status`, `requestedDate`, and `confirmedDate` filters. Dates use `YYYY-MM-DD`. Pagination defaults to `page=0` and `size=25`, accepts up to `size=100`, and sorts by creation time and ID descending. The response contains `content` and `page` metadata. Existing list and filter routes retain their response shapes.
+
+Staff cancellation accepts optional `staffNotes`. Omitting them or sending blank notes preserves existing notes. Appointment creation and each successful status change record one shared audit event using the authenticated account ID in the same transaction as the appointment write.
+
+For concurrent booking protection, provision a PostgreSQL **partial unique index** named `uq_appointments_active_vehicle_number` on the canonical `garage.appointments.vehicle_number` column, with the predicate `status IN ('PENDING', 'APPROVED')`. Every writer must store the normalized plate. Before provisioning, identify noncanonical plates and active duplicates and resolve conflicts while retaining history. The pre-insert lookup rejects existing active rows, and the named index resolves concurrent inserts across channels and application instances. The application translates violations of that index to `409`. Verify the application role can insert appointment audit rows in `garage.audit_logs` using account IDs as actors.
+
 ## Deactivation and integration requirements
 
 Deactivation checks `PENDING` and `APPROVED` appointments by vehicle ID or by matching the plate on an unlinked appointment. It also checks persisted `PENDING` and `IN_PROGRESS` Job Cards by vehicle ID through the `ServiceJob` mapping. Terminal records are kept. Customer suspension leaves existing vehicle statuses as recorded.
