@@ -1,6 +1,6 @@
 # Vehicle API and work integration
 
-All routes use the existing bearer JWT. Staff permissions are evaluated against the current account. A customer portal request uses the customer ID on the authenticated principal.
+Vehicle routes and enabled appointment routes require a bearer JWT. Staff permissions are evaluated against the current account. A customer portal request uses the customer ID on the authenticated principal.
 
 ## Staff routes
 
@@ -10,7 +10,7 @@ All routes use the existing bearer JWT. Staff permissions are evaluated against 
 | `POST /api/v1/vehicles/with-customer` | `vehicle:create` and `customer:register` | `201` with the new vehicle and its generated `customerId`. The body uses `vehicleNumber` and a nested `customer` object validated by the Customer create DTO. |
 | `GET /api/v1/vehicles` | `vehicle:read` | List of vehicles. |
 | `GET /api/v1/vehicles/{id}` | `vehicle:read` | One vehicle by ID. |
-| `GET /api/v1/vehicles/number/{vehicleNumber}` | `vehicle:read` | Existing exact vehicle-number lookup. |
+| `GET /api/v1/vehicles/number/{vehicleNumber}` | `vehicle:read` | Exact vehicle-number lookup after normalization. |
 | `GET /api/v1/vehicles/customer/{customerId}` | `vehicle:read` | All vehicles belonging to the given customer. |
 | `GET /api/v1/vehicles/search` | `vehicle:read` | Array of results. See the search contract below. |
 | `PUT /api/v1/vehicles/{id}` | `vehicle:update` | Partial edit of vehicle metadata and mileage. |
@@ -19,18 +19,26 @@ All routes use the existing bearer JWT. Staff permissions are evaluated against 
 
 The standard vehicle response contains `id`, `vehicleNumber`, `customerId`, `vehicleType`, `brand`, `model`, `colour`, `engineNumber`, `chassisNumber`, `tagNumber`, `deliveryDate`, `currentMileage`, `status`, `createdAt`, and `updatedAt`.
 
-Both create bodies accept the same optional vehicle fields as the update body. Numbers are stored in uppercase, with whitespace removed around the hyphen. The full format is a two- or three-letter prefix or a two- or three-digit prefix, followed by a hyphen and four digits. Combined registration creates a new customer even when the mobile already appears on another record. The two inserts share a transaction. Customer PR [#110](https://github.com/samudithaasansa3492/richcomes-automobile-backend/pull/110) and its matching Customer schema are prerequisites for the finalized combined payload:
+Both create bodies accept the same optional vehicle fields as the update body. Numbers are stored in uppercase, with whitespace removed around the hyphen. The full format is a two- or three-letter prefix or a two- or three-digit prefix, followed by a hyphen and four digits. Existing-customer registration requires an `ACTIVE` customer. Combined registration creates a new customer even when the mobile already appears on another record. The customer and vehicle inserts share one transaction.
+
+On this branch the nested `customer` uses the current Customer create DTO and service. It requires `customerType`, `name`, `mobile`, `address`, and `city`. A `PERSONAL` customer also requires a valid, unique `nic`. This example works with the current contract and its matching schema.
 
 ```json
 {
   "vehicleNumber": "ABC-1234",
-  "customer": {"name": "Example Customer", "mobile": "0771234567", "address": "10 Main Street"}
+  "customer": {
+    "customerType": "COMPANY",
+    "name": "Example Customer",
+    "mobile": "0771234567",
+    "address": "10 Main Street",
+    "city": "Colombo"
+  }
 }
 ```
 
-Until that dependency lands, combined registration uses the branch's current Customer DTO, which still requires `customerType` and `city`. The implementation leaves validation to that DTO and service.
+The proposed minimal `name`, `mobile`, and `address` customer payload still depends on the Customer DTO and service changes in PR #110 and the matching Customer database schema. [Customer PR #110](https://github.com/samudithaasansa3492/richcomes-automobile-backend/pull/110)
 
-`PUT` accepts only `vehicleType`, `brand`, `model`, `colour`, `engineNumber`, `chassisNumber`, `tagNumber`, `deliveryDate`, and `currentMileage` as editable values. Omission preserves a value, explicit `null` clears it, and blank optional text also clears it. Delivery date is `YYYY-MM-DD`. Mileage is a finite, non-negative number. Echoed `vehicleNumber` and `customerId` values are ignored for compatibility with clients that submit the entire vehicle. Update the customer's details through Customer Management. `updatedAt` reflects the flushed update.
+`PUT` accepts only `vehicleType`, `brand`, `model`, `colour`, `engineNumber`, `chassisNumber`, `tagNumber`, `deliveryDate`, and `currentMileage` as editable values. Omission preserves a value, explicit `null` clears it, and blank optional text also clears it. Delivery date is `YYYY-MM-DD`. Mileage is a finite, non-negative number. The registration number and owner are immutable after registration. `PUT` ignores `vehicleNumber` and `customerId` in the request body, including changed values. Ownership transfer is disabled pending approval of the final business requirements. Update the customer's details through Customer Management. `updatedAt` reflects the flushed update.
 
 Validation returns `400`, missing records return `404`, and duplicate numbers, inactive customers at creation or activation, and ongoing work at deactivation return `409`. Missing or invalid authentication returns `401`. Insufficient permission returns `403`.
 
@@ -44,10 +52,20 @@ Each result contains `id`, `vehicleNumber`, `status`, `customerId`, and `custome
 
 `GET /api/customer/vehicles` and `GET /api/customer/vehicles/{id}` require `customer:self` and return the customer's own active and inactive vehicles. A vehicle outside the authenticated customer's ownership returns `404`. Staff write routes retain their staff permissions.
 
-## Appointment and new-work locking
+## Appointment workflows
 
-Deactivation checks `PENDING` and `APPROVED` appointments, including plate-only bookings, and `PENDING` and `IN_PROGRESS` Job Cards. Terminal records are kept. Customer suspension leaves existing vehicle statuses as recorded.
+Guest online booking is disabled. Security denies `POST /api/public/appointments`, and the guest creation service rejects requests without creating an appointment.
 
-Authenticated, staff, and guest appointment creation validate the active customer/vehicle pair. Plate-only bookings must reference a registered active vehicle with an active owner. They keep the submitted guest details as an unlinked snapshot. Approval also revalidates the pair. A plate-only booking receives a generic conflict for an unavailable plate.
+`POST /api/customer/appointments` requires an authenticated customer account with `customer:self`. The request uses `vehicleId`, `requestedDate` (today or later), and optional `serviceDescription`. The server takes the customer ID from the principal and validates that the selected vehicle belongs to that customer. The customer and vehicle must both be `ACTIVE`. A suspended customer fails authentication. An unknown vehicle or one owned by another customer returns `404`, and an inactive owned vehicle returns `409`. A valid request creates a `PENDING` appointment and returns `201` with the appointment ID and status.
 
-Job Card and direct Billing writes must call `VehicleService.requireActiveVehicleForWork(vehicleId, customerId)` inside their existing write transaction, before creating work or reopening it into an ongoing state. The method locks the vehicle first and its customer second, verifies ownership and both statuses, and holds the locks until the caller commits or rolls back. Search results can change after selection. Payment and historical reads can continue against existing records. The Vehicle module can query persisted Job Cards through the existing `ServiceJob` mapping. Member 03 and Member 05 own adoption on their respective write paths. Member 01 should review the combined permission gate and the limited customer display fields available to delegated `vehicle:read` accounts.
+Staff create appointments with `POST /api/v1/appointments` and `appointment:create`. For a linked appointment, staff supply both `customerId` and `vehicleId`. The service checks ownership, requires both records to be `ACTIVE`, and verifies that the submitted name, mobile, and plate match the registered records. For a plate-only appointment, staff omit both IDs and supply the name, mobile, plate, and requested date. The service stores these details as a snapshot and leaves both IDs empty. This staff workflow accepts unregistered plates and performs no vehicle or owner lookup.
+
+`PATCH /api/v1/appointments/{id}/approve` requires `appointment:manage`, a `PENDING` appointment, and a confirmed date and time that have not passed in `Asia/Colombo`. For a linked appointment, approval requires both references and revalidates ownership and both `ACTIVE` statuses. A record with only one reference returns `409`. A staff plate-only appointment stays unlinked on approval, and the service performs no plate or owner lookup. Successful approval changes the status to `APPROVED`.
+
+## Deactivation and integration requirements
+
+Deactivation checks `PENDING` and `APPROVED` appointments by vehicle ID or by matching the plate on an unlinked appointment. It also checks persisted `PENDING` and `IN_PROGRESS` Job Cards by vehicle ID through the `ServiceJob` mapping. Terminal records are kept. Customer suspension leaves existing vehicle statuses as recorded.
+
+Linked appointment creation and approval use `VehicleService.requireActiveVehicleForWork(vehicleId, customerId)`. The method locks the vehicle first and its customer second, verifies ownership and both `ACTIVE` statuses, and holds the locks until the caller commits or rolls back.
+
+Job Card (Member 03) and direct Billing (Member 05) write paths that create new work or return it to an ongoing state still need to call the same guard inside the write transaction, before saving. Suggestions can change after selection, so these paths must validate the selected IDs at write time. The requirement applies to new or reopened work. Payments and historical reads can continue against existing records. Member 01 should review the combined permission gate and the customer display name exposed to delegated `vehicle:read` accounts.

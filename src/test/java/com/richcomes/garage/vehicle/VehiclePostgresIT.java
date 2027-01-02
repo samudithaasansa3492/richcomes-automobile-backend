@@ -229,34 +229,39 @@ class VehiclePostgresIT {
     }
 
     @Test
-    void blocksOngoingJobsAndGuestBookingsAndPreservesCompletedRecords() {
+    void blocksOngoingJobsAndStaffPlateOnlyAppointmentsAndPreservesCompletedRecords() {
         long customer = customer("ACTIVE");
         var vehicle = register(customer, plate());
-        sql.update("INSERT INTO garage.service_jobs (customer_id,vehicle_id,status) VALUES (?,?,'PENDING')",
-                customer, vehicle.getId());
+        String jobNo = "VEHICLE-IT-" + UUID.randomUUID();
+        sql.update("""
+                INSERT INTO garage.service_jobs (job_no, customer_id, vehicle_id, status)
+                VALUES (?, ?, ?, 'PENDING')
+                """, jobNo, customer, vehicle.getId());
         assertEquals("Vehicle has ongoing job cards", assertThrows(ResponseStatusException.class,
                 () -> vehicles.deactivateVehicle(vehicle.getId())).getReason());
-        sql.update("UPDATE garage.service_jobs SET status='IN_PROGRESS' WHERE vehicle_id=?", vehicle.getId());
+        sql.update("UPDATE garage.service_jobs SET status='IN_PROGRESS' WHERE job_no=?", jobNo);
         assertEquals("Vehicle has ongoing job cards", assertThrows(ResponseStatusException.class,
                 () -> vehicles.deactivateVehicle(vehicle.getId())).getReason());
-        sql.update("UPDATE garage.service_jobs SET status='COMPLETED' WHERE vehicle_id=?", vehicle.getId());
+        sql.update("UPDATE garage.service_jobs SET status='COMPLETED' WHERE job_no=?", jobNo);
 
-        var guest = booking(null, null, vehicle.getVehicleNumber());
-        var appointment = appointments.createAppointment(guest);
+        var staffBooking = booking(null, null, vehicle.getVehicleNumber());
+        var appointment = appointments.createAppointment(staffBooking);
         assertNull(appointment.getCustomerId());
         assertNull(appointment.getVehicleId());
         assertEquals("Vehicle has ongoing appointments", assertThrows(ResponseStatusException.class,
                 () -> vehicles.deactivateVehicle(vehicle.getId())).getReason());
-        appointments.approveAppointment(appointment.getId(), guest.getRequestedDate(), LocalTime.NOON, null);
+        appointments.approveAppointment(appointment.getId(), staffBooking.getRequestedDate(), LocalTime.NOON, null);
         assertEquals("Vehicle has ongoing appointments", assertThrows(ResponseStatusException.class,
                 () -> vehicles.deactivateVehicle(vehicle.getId())).getReason());
         appointments.completeAppointment(appointment.getId(), null);
         assertEquals(VehicleStatus.INACTIVE, vehicles.deactivateVehicle(vehicle.getId()).getStatus());
+        assertEquals("COMPLETED", sql.queryForObject(
+                "SELECT status FROM garage.service_jobs WHERE job_no=?", String.class, jobNo));
         assertEquals(1, sql.queryForObject("SELECT count(*) FROM garage.appointments WHERE id=?", Integer.class, appointment.getId()));
         assertEquals(VehicleStatus.ACTIVE, vehicles.activateVehicle(vehicle.getId()).getStatus());
         sql.update("UPDATE garage.customers SET status='SUSPENDED' WHERE id=?", customer);
-        var historical = appointments.createAppointment(guest);
-        appointments.approveAppointment(historical.getId(), guest.getRequestedDate(), LocalTime.NOON, null);
+        var historical = appointments.createAppointment(staffBooking);
+        appointments.approveAppointment(historical.getId(), staffBooking.getRequestedDate(), LocalTime.NOON, null);
         assertNull(appointments.createAppointment(booking(null, null, plate())).getVehicleId());
     }
 
@@ -399,13 +404,17 @@ class VehiclePostgresIT {
         String email = UUID.randomUUID() + "@example.invalid";
         if (legacyCustomerSchema()) {
             return sql.queryForObject("""
-                    INSERT INTO garage.customers (name, mobile, address, email, status, customer_type, city)
-                    VALUES (?, ?, 'Synthetic address', ?, ?, 'COMPANY', 'Synthetic city') RETURNING id
+                    INSERT INTO garage.customers (name, mobile, address, email, status, customer_type, city,
+                        sms_consent, mobile_verified, email_consent, email_verified, created_at, updated_at)
+                    VALUES (?, ?, 'Synthetic address', ?, ?, 'COMPANY', 'Synthetic city',
+                        false, false, false, false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id
                     """, Long.class, NAME, MOBILE, email, status);
         }
         return sql.queryForObject("""
-                INSERT INTO garage.customers (name, mobile, address, email, status)
-                VALUES (?, ?, 'Synthetic address', ?, ?) RETURNING id
+                INSERT INTO garage.customers (name, mobile, address, email, status,
+                    sms_consent, mobile_verified, email_consent, email_verified, created_at, updated_at)
+                VALUES (?, ?, 'Synthetic address', ?, ?,
+                    false, false, false, false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id
                 """, Long.class, NAME, MOBILE, email, status);
     }
 
