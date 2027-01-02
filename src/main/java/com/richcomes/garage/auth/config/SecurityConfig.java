@@ -7,6 +7,8 @@ import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthorizationManagers;
+import org.springframework.security.authorization.AuthorityAuthorizationManager;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -41,6 +43,8 @@ public class SecurityConfig {
                         // Allow internal Spring Boot error dispatches to preserve original HTTP status codes.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
 
+                        .requestMatchers("/api/public/appointments", "/api/public/appointments/**").denyAll()
+
                         // Only non-sensitive liveness/readiness signals may be public.
                         // Health status has no DB URLs, errors or component details.
                         .requestMatchers(HttpMethod.GET, "/actuator/health/liveness",
@@ -58,7 +62,11 @@ public class SecurityConfig {
                         .hasAuthority("technical:recovery")
                         .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/customer/me").hasAuthority("customer:self")
+                        .requestMatchers(HttpMethod.GET, "/api/customer/vehicles", "/api/customer/vehicles/{id}")
+                        .hasAuthority("customer:self")
 
+                        .requestMatchers(HttpMethod.GET, "/api/customer/appointments", "/api/customer/appointments/{id}")
+                        .hasAuthority("customer:self")
                         .requestMatchers(HttpMethod.POST, "/api/customer/appointments")
                         .hasAuthority("customer:self")
                         .requestMatchers(HttpMethod.PATCH, "/api/customer/appointments/{id}/cancel")
@@ -127,6 +135,10 @@ public class SecurityConfig {
                         .hasAuthority("vehicle:read")
                         .requestMatchers(HttpMethod.POST, "/api/v1/vehicles")
                         .hasAuthority("vehicle:create")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/vehicles/with-customer")
+                        .access(AuthorizationManagers.allOf(
+                                AuthorityAuthorizationManager.hasAuthority("vehicle:create"),
+                                AuthorityAuthorizationManager.hasAuthority("customer:register")))
                         .requestMatchers(HttpMethod.PUT, "/api/v1/vehicles/{id}")
                         .hasAuthority("vehicle:update")
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/vehicles/{id}/activate",

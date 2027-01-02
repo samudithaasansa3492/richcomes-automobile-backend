@@ -4,16 +4,18 @@ package com.richcomes.garage.vehicle.entity;
 import com.richcomes.garage.customer.entity.Customer;
 import com.richcomes.garage.vehicle.enums.VehicleStatus;
 import jakarta.persistence.*;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
-import jakarta.validation.constraints.PositiveOrZero;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 
 @Entity
 @Table(
         name = "vehicles",
+        indexes = @Index(name = "idx_vehicles_customer_id", columnList = "customer_id"),
         uniqueConstraints = {
                 @UniqueConstraint(
                         name = "uk_vehicle_number",
@@ -32,15 +34,14 @@ public class Vehicle {
             regexp = "^(?:[A-Z]{2,3}|[0-9]{2,3})-[0-9]{4}$",
             message = "Invalid vehicle registration number"
     )
-    @Column(name = "vehicle_number", nullable = false, length = 8)
+    @Column(name = "vehicle_number", nullable = false, updatable = false, length = 8)
     private String vehicleNumber;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "customer_id", nullable = false)
+    @JoinColumn(name = "customer_id", nullable = false, updatable = false)
     private Customer customer;
 
-    @NotBlank(message = "Vehicle type is required")
-    @Column(name = "vehicle_type", nullable = false, length = 50)
+    @Column(name = "vehicle_type", length = 50)
     private String vehicleType;
 
     @Column(length = 60)
@@ -64,7 +65,6 @@ public class Vehicle {
     @Column(name = "delivery_date")
     private LocalDate deliveryDate;
 
-    @PositiveOrZero(message = "Current mileage cannot be negative")
     @Column(name = "current_mileage")
     private Double currentMileage;
 
@@ -72,7 +72,7 @@ public class Vehicle {
     @Column(nullable = false, length = 20)
     private VehicleStatus status = VehicleStatus.ACTIVE;
 
-    @Column(name = "created_at", nullable = false)
+    @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
     @Column(name = "updated_at", nullable = false)
@@ -83,7 +83,7 @@ public class Vehicle {
 
     @PrePersist
     protected void onCreate() {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
         this.createdAt = now;
         this.updatedAt = now;
 
@@ -94,7 +94,7 @@ public class Vehicle {
 
     @PreUpdate
     protected void onUpdate() {
-        this.updatedAt = LocalDateTime.now();
+        this.updatedAt = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
     }
 
     public Long getId() {
@@ -187,6 +187,11 @@ public class Vehicle {
 
     public void setCurrentMileage(Double currentMileage) {
         this.currentMileage = currentMileage;
+    }
+
+    @AssertTrue(message = "Current mileage must be finite and non-negative")
+    public boolean isCurrentMileageValid() {
+        return currentMileage == null || (Double.isFinite(currentMileage) && currentMileage >= 0);
     }
 
     public VehicleStatus getStatus() {

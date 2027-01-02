@@ -3,7 +3,10 @@ package com.richcomes.garage.vehicle.controller;
 
 import com.richcomes.garage.vehicle.dto.VehicleCreateRequest;
 import com.richcomes.garage.vehicle.dto.VehicleResponse;
+import com.richcomes.garage.vehicle.dto.VehicleSearchResponse;
+import com.richcomes.garage.vehicle.dto.VehicleSearchResponse.Context;
 import com.richcomes.garage.vehicle.dto.VehicleUpdateRequest;
+import com.richcomes.garage.vehicle.dto.VehicleWithCustomerCreateRequest;
 import com.richcomes.garage.vehicle.service.VehicleService;
 
 import jakarta.validation.Valid;
@@ -34,6 +37,20 @@ public class VehicleController {
         return ResponseEntity
                 .status(HttpStatus.CREATED)
                 .body(response);
+    }
+
+    @PostMapping("/with-customer")
+    @ResponseStatus(HttpStatus.CREATED)
+    public VehicleResponse createVehicleWithCustomer(@Valid @RequestBody VehicleWithCustomerCreateRequest request) {
+        return vehicleService.createVehicleWithCustomer(request);
+    }
+
+    @GetMapping("/search")
+    public List<VehicleSearchResponse> search(@RequestParam String query,
+            @RequestParam(defaultValue = "MANAGEMENT") Context context,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "25") int size) {
+        return vehicleService.search(query, context, page, size);
     }
 
     @GetMapping

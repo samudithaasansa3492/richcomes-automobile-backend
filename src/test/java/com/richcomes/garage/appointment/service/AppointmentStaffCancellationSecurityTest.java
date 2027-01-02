@@ -4,21 +4,22 @@ package com.richcomes.garage.appointment.service;
 import com.richcomes.garage.appointment.entity.Appointment;
 import com.richcomes.garage.appointment.enums.AppointmentStatus;
 import com.richcomes.garage.appointment.repository.AppointmentRepository;
+import com.richcomes.garage.audit.service.AuditLogService;
 import com.richcomes.garage.auth.security.AccountPrincipal;
-import com.richcomes.garage.customer.service.CustomerService;
 import com.richcomes.garage.vehicle.service.VehicleService;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.Set;
@@ -37,13 +38,17 @@ class AppointmentStaffCancellationSecurityTest {
     private AppointmentRepository appointmentRepository;
 
     @Mock
-    private CustomerService customerService;
-
-    @Mock
     private VehicleService vehicleService;
 
-    @InjectMocks
+    @Mock
+    private AuditLogService auditLogService;
+
     private AppointmentService appointmentService;
+
+    @BeforeEach
+    void setUp() {
+        appointmentService = new AppointmentService(appointmentRepository, vehicleService, auditLogService, Clock.systemUTC());
+    }
 
     @Test
     void ownerCanCancelPendingAppointment() {
@@ -57,6 +62,7 @@ class AppointmentStaffCancellationSecurityTest {
         var response = appointmentService.cancelStaffAppointment(
                 APPOINTMENT_ID,
                 "  Customer requested cancellation  ",
+                "  Confirmed on the phone  ",
                 staffPrincipal("OWNER", true)
         );
 
@@ -68,6 +74,9 @@ class AppointmentStaffCancellationSecurityTest {
         assertEquals(ACCOUNT_ID, response.getCancelledByAccountId());
         assertEquals("STAFF", response.getCancelledByType());
         assertNotNull(response.getCancelledAt());
+        assertEquals("Confirmed on the phone", response.getStaffNotes());
+        verify(auditLogService).logEvent(ACCOUNT_ID, "STATUS_CHANGE", "APPOINTMENT", APPOINTMENT_ID,
+                "PENDING", "CANCELLED", "Appointment status changed", null);
 
         verify(appointmentRepository).save(appointment);
     }
@@ -78,17 +87,20 @@ class AppointmentStaffCancellationSecurityTest {
         Appointment appointment = appointment(
                 AppointmentStatus.APPROVED
         );
+        appointment.setStaffNotes("Prior staff notes");
 
         mockAppointmentSave(appointment);
 
         var response = appointmentService.cancelStaffAppointment(
                 APPOINTMENT_ID,
                 "Customer cannot attend",
+                null,
                 staffPrincipal("CASHIER", true)
         );
 
         assertEquals(AppointmentStatus.CANCELLED, response.getStatus());
         assertEquals("STAFF", response.getCancelledByType());
+        assertEquals("Prior staff notes", response.getStaffNotes());
 
         verify(appointmentRepository).save(appointment);
     }
@@ -101,6 +113,7 @@ class AppointmentStaffCancellationSecurityTest {
                 () -> appointmentService.cancelStaffAppointment(
                         APPOINTMENT_ID,
                         "Cancel appointment",
+                        null,
                         staffPrincipal("CASHIER", false)
                 )
         );
@@ -116,6 +129,7 @@ class AppointmentStaffCancellationSecurityTest {
                 () -> appointmentService.cancelStaffAppointment(
                         APPOINTMENT_ID,
                         "Cancel appointment",
+                        null,
                         staffPrincipal("OWNER", false)
                 )
         );
@@ -140,6 +154,7 @@ class AppointmentStaffCancellationSecurityTest {
                 () -> appointmentService.cancelStaffAppointment(
                         APPOINTMENT_ID,
                         "Cancel appointment",
+                        null,
                         principal
                 )
         );
@@ -155,6 +170,7 @@ class AppointmentStaffCancellationSecurityTest {
                 () -> appointmentService.cancelStaffAppointment(
                         APPOINTMENT_ID,
                         "Cancel appointment",
+                        null,
                         null
                 )
         );
@@ -185,6 +201,7 @@ class AppointmentStaffCancellationSecurityTest {
                 () -> appointmentService.cancelStaffAppointment(
                         APPOINTMENT_ID,
                         "Cancel appointment",
+                        null,
                         staffPrincipal("OWNER", true)
                 )
         );
@@ -202,6 +219,7 @@ class AppointmentStaffCancellationSecurityTest {
                 () -> appointmentService.cancelStaffAppointment(
                         APPOINTMENT_ID,
                         "   ",
+                        null,
                         staffPrincipal("OWNER", true)
                 )
         );
@@ -216,6 +234,7 @@ class AppointmentStaffCancellationSecurityTest {
                 HttpStatus.BAD_REQUEST,
                 () -> appointmentService.cancelStaffAppointment(
                         APPOINTMENT_ID,
+                        null,
                         null,
                         staffPrincipal("OWNER", true)
                 )
@@ -232,6 +251,7 @@ class AppointmentStaffCancellationSecurityTest {
                 () -> appointmentService.cancelStaffAppointment(
                         APPOINTMENT_ID,
                         "A".repeat(1001),
+                        null,
                         staffPrincipal("OWNER", true)
                 )
         );
@@ -247,6 +267,7 @@ class AppointmentStaffCancellationSecurityTest {
                 () -> appointmentService.cancelStaffAppointment(
                         -1L,
                         "Cancel appointment",
+                        null,
                         staffPrincipal("OWNER", true)
                 )
         );
@@ -265,6 +286,7 @@ class AppointmentStaffCancellationSecurityTest {
                 () -> appointmentService.cancelStaffAppointment(
                         APPOINTMENT_ID,
                         "Cancel appointment",
+                        null,
                         staffPrincipal("OWNER", true)
                 )
         );

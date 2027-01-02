@@ -44,6 +44,9 @@ seeds="$(local_pg psql -X -qAt -v ON_ERROR_STOP=1 -d richcomes_context -c "
          AND NOT EXISTS (SELECT 1 FROM garage.user_accounts)")"
 [[ "$seeds" == t ]] || die "Fixture must contain the role and permission seeds and no user accounts"
 
+local_pg psql -X -q -v ON_ERROR_STOP=1 --single-transaction -d richcomes_context \
+  -c "SET garage.synthetic_fixture = 'on'" -f scripts/prepare-synthetic-vehicle-fixture.sql
+
 local_pg psql -X -q -v ON_ERROR_STOP=1 -d richcomes_context -f scripts/setup-isolated-runtime-role.sql
 local_pg psql -X -q -v ON_ERROR_STOP=1 -d richcomes_context -f scripts/test-runtime-role.sql
 printf 'PASS: Required runtime privileges and database access restrictions.\n'
@@ -60,5 +63,5 @@ env -i HOME="$HOME" PATH="$JAVA_HOME/bin:$PATH" JAVA_HOME="$JAVA_HOME" \
   JWT_PUBLIC_KEY_LOCATION=classpath:/test-keys/public_key.pem \
   JWT_PRIVATE_KEY_LOCATION=classpath:/test-keys/private_key.pem \
   RICHCOMES_LOCAL_PG_TESTS=YES \
-  ./mvnw -B -Dtest=GarageApplicationTests,ServiceCategoryControllerTest,CashierPermissionPostgresIT test
+  ./mvnw -B -Dtest=GarageApplicationTests,ServiceCategoryControllerTest,CashierPermissionPostgresIT,VehiclePostgresIT test
 printf 'PASS: Spring integration tests on disposable localhost PostgreSQL.\n'
